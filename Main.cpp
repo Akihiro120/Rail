@@ -1,9 +1,7 @@
 #include "Event.h"
 #include "Network.h"
 #include "Station.h"
-#include <algorithm>
 #include <print>
-#include <ranges>
 
 struct Ping : public Rail::Event
 {
@@ -32,7 +30,7 @@ public:
 
     virtual void OnAttach() override
     {
-        Produce(Ping(50));
+        Produce(Ping(23));
     }
 
     virtual void OnTick() override
@@ -40,7 +38,15 @@ public:
         for (const auto& event : Events<Ping>())
         {
             event.Mutable().Count *= 2;
+            event.Handle();
             PrintPing(event);
+        }
+
+        Produce(Pong(120), Rail::Timing::Defer);
+        for (const auto& event : Events<Pong>())
+        {
+            PrintPong(event);
+            event.Handle();
         }
     }
 
@@ -60,7 +66,7 @@ int main()
     Rail::Network network({});
     network.AddStation<AppStation>();
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
     {
         network.Tick();
     }
