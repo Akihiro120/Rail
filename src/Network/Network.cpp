@@ -13,7 +13,7 @@ namespace Rail
 
     void Network::Tick()
     {
-        for (auto& [_, station] : m_Railing.m_Stations)
+        for (auto& station : m_Railing.m_Stations)
         {
             if (station->IsActive())
             {

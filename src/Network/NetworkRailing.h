@@ -2,8 +2,8 @@
 #include "../Station/Station.h"
 #include "Event/EventStore.h"
 #include <memory>
-#include <typeindex>
-#include <unordered_map>
+#include <set>
+#include <vector>
 
 namespace Rail
 {
@@ -22,8 +22,7 @@ namespace Rail
         void AddStation()
         {
             // ensure the station made is a newly added one
-            auto [it, inserted] = m_Stations.try_emplace(std::type_index(typeid(T)));
-            if (inserted)
+            if (!m_ExistingStations.contains(std::type_index(typeid(T))))
             {
                 std::unique_ptr<Station> station = std::make_unique<T>(T());
 
@@ -39,17 +38,19 @@ namespace Rail
                 m_EventStore->CommitEvents();
 
                 // add station to railing
-                it->second = std::move(station);
+                m_Stations.push_back(std::move(station));
+                m_ExistingStations.insert(std::type_index(typeid(T)));
                 RAIL_INFO("Station has been added");
 
                 return;
             }
 
-            RAIL_WARN("This station has already been added to the Rail Network");
+            RAIL_WARN("This station has already been added to the Rail Network and is ignored");
         }
 
     private:
-        std::unordered_map<std::type_index, std::unique_ptr<Station>> m_Stations;
+        std::vector<std::unique_ptr<Station>> m_Stations;
+        std::set<std::type_index> m_ExistingStations;
         std::shared_ptr<EventStore> m_EventStore;
     };
 }
