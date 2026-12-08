@@ -1,0 +1,32 @@
+#include "Station.h"
+
+namespace Rail
+{
+    void Station::OnAttach()
+    {
+    }
+
+    void Station::OnTick()
+    {
+    }
+
+    bool Station::IsActive() const
+    {
+        return m_Active;
+    }
+
+    void Station::Deactivate()
+    {
+        m_Active = false;
+    }
+
+    void Station::Activate()
+    {
+        m_Active = true;
+    }
+
+    void Station::Toggle()
+    {
+        m_Active = !m_Active;
+    }
+}
