@@ -3,48 +3,14 @@
 #include "Station/Station.h"
 #include <print>
 
-void Rail_LogCallback(Rail::LogType type, const char* msg)
-{
-    if (type == Rail::LogType::Info)
-    {
-        std::print("INFO: {}\n", msg);
-    }
-
-    if (type == Rail::LogType::Warn)
-    {
-        std::print("WARN: {}\n", msg);
-    }
-
-    if (type == Rail::LogType::Validation)
-    {
-        std::print("Validation: {}\n", msg);
-        std::exit(EXIT_FAILURE);
-    }
-
-    if (type == Rail::LogType::Error)
-    {
-        std::print("ERROR: {}\n", msg);
-        std::exit(EXIT_FAILURE);
-    }
-}
-
 struct Ping : public Rail::Event
 {
     int x;
 };
 
-struct Pong : public Rail::Event
-{
-    int x;
-};
-
-class Station1 : public Rail::Station
+class Producer : public Rail::Station
 {
 public:
-    Station1()
-    {
-    }
-
     virtual void OnAttach() override
     {
         Produce(
@@ -53,58 +19,42 @@ public:
             }
         );
     }
+};
 
+class Doubler : public Rail::Station
+{
+public:
     virtual void OnTick() override
     {
-        std::print("Station 1\n");
         for (const auto& ping : Dispatch<Ping>())
         {
-            std::print("{}\n", ping->x);
+            std::print("Before: {}\n", ping->x);
             ping.Mutable().x *= 2;
         }
     }
 };
 
-class Station2 : public Rail::Station
+class Reader : public Rail::Station
 {
 public:
-    Station2()
-    {
-    }
-
-    virtual void OnAttach() override
-    {
-    }
-
     virtual void OnTick() override
     {
-        std::print("Station 2\n");
         for (const auto& ping : Dispatch<Ping>())
         {
-            std::print("{}\n", ping->x);
-            ping.Mutable().x *= 2;
+            std::print("After: {}\n", ping->x);
             ping.Handle();
         }
     }
 };
 
-class Station3 : public Rail::Station
+class Validator : public Rail::Station
 {
 public:
-    Station3()
-    {
-    }
-
-    virtual void OnAttach() override
-    {
-    }
-
     virtual void OnTick() override
     {
-        std::print("Station 3\n");
         for (const auto& ping : Dispatch<Ping>())
         {
-            std::print("{}\n", ping->x);
+            std::print("Ping is not handled?\n");
         }
     }
 };
@@ -112,13 +62,20 @@ public:
 int main()
 {
     Rail::Network network;
-    network.SetLogCallback(Rail_LogCallback);
+    network.SetLogCallback(
+        [](Rail::LogType, const char* msg)
+        {
+            std::print("{}\n", msg);
+        }
+    );
+
     network.CreateRailing(
         [](Rail::NetworkRailing& railing)
         {
-            railing.AddStation<Station1>();
-            railing.AddStation<Station2>();
-            railing.AddStation<Station3>();
+            railing.AddStation<Producer>();
+            railing.AddStation<Doubler>();
+            railing.AddStation<Reader>();
+            railing.AddStation<Validator>();
         }
     );
 
