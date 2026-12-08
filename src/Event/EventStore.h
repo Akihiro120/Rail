@@ -1,5 +1,5 @@
 #pragma once
-#include "Event.h"
+#include "Logging.h"
 #include <memory>
 #include <typeindex>
 #include <unordered_map>
@@ -173,7 +173,14 @@ namespace Rail
         template <typename T>
         std::vector<EventSlot<T>>& Events()
         {
-            EventBatch<T>& batch = static_cast<EventBatch<T>&>(*m_EventBatch[typeid(T)]);
+            auto [it, inserted] = m_EventBatch.try_emplace(std::type_index(typeid(T)));
+            if (inserted)
+            {
+                it->second = std::make_unique<EventBatch<T>>();
+                RAIL_INFO("New event batch created");
+            }
+
+            EventBatch<T>& batch = static_cast<EventBatch<T>&>(*it->second);
 
             return batch.m_CurrentEvents;
         }
