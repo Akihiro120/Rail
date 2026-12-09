@@ -48,7 +48,7 @@ namespace Rail
         void AddNextEvent(T&& event)
         {
             // the next events dont need to be staged as they are staged until next tick
-            m_NextEvents.push_back(
+            m_StagedNextEvents.push_back(
                 EventSlot<T>{
                     .Event = std::forward<T>(event),
                     .Handled = false,
@@ -78,11 +78,20 @@ namespace Rail
             );
 
             m_StagedEvents.clear();
+
+            m_NextEvents.insert(
+                m_NextEvents.end(),
+                std::make_move_iterator(m_StagedNextEvents.begin()),
+                std::make_move_iterator(m_StagedNextEvents.end())
+            );
+
+            m_StagedNextEvents.clear();
         }
 
         virtual void ClearStaged() override
         {
             m_StagedEvents.clear();
+            m_StagedNextEvents.clear();
         }
 
     private:
@@ -91,5 +100,6 @@ namespace Rail
 
         // this is for events that are added, they will remain staged until committed
         std::vector<EventSlot<T>> m_StagedEvents;
+        std::vector<EventSlot<T>> m_StagedNextEvents;
     };
 }

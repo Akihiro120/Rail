@@ -1,4 +1,6 @@
 #include "EventStore.h"
+#include "Logging.h"
+#include <stdexcept>
 
 namespace Rail
 {
@@ -14,7 +16,15 @@ namespace Rail
     {
         for (auto& id : m_StagedBatches)
         {
-            m_EventBatch[id]->Commit();
+            try
+            {
+                auto& batch = m_EventBatch.at(id);
+                batch->Commit();
+            }
+            catch (std::out_of_range& e)
+            {
+                RAIL_FATAL("{}", e.what());
+            }
         }
 
         m_StagedBatches.clear();
@@ -24,7 +34,15 @@ namespace Rail
     {
         for (auto& id : m_StagedBatches)
         {
-            m_EventBatch[id]->ClearStaged();
+            try
+            {
+                auto& batch = m_EventBatch.at(id);
+                batch->ClearStaged();
+            }
+            catch (std::out_of_range& e)
+            {
+                RAIL_FATAL("{}", e.what());
+            }
         }
 
         m_StagedBatches.clear();

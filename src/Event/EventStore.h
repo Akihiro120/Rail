@@ -1,9 +1,9 @@
 #pragma once
 #include "EventBatch.h"
 #include "Logging.h"
-#include <set>
 #include <typeindex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Rail
 {
@@ -74,6 +74,6 @@ namespace Rail
 
     private:
         std::unordered_map<std::type_index, std::unique_ptr<IEventBatch>> m_EventBatch;
-        std::set<std::type_index> m_StagedBatches;
+        std::unordered_set<std::type_index> m_StagedBatches;
     };
 }
