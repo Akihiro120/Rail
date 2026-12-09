@@ -49,8 +49,11 @@ namespace Rail
     {                                                                                                                  \
         do                                                                                                             \
         {                                                                                                              \
-            ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                     \
-            std::exit(EXIT_FAILURE);                                                                                   \
+            if (!x)                                                                                                    \
+            {                                                                                                          \
+                ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                 \
+                std::exit(EXIT_FAILURE);                                                                               \
+            }                                                                                                          \
         } while (0);                                                                                                   \
     }
 
