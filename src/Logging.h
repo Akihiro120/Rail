@@ -47,11 +47,11 @@ namespace Rail
 
 #define RAIL_ASSERT(x, ...)                                                                                            \
     {                                                                                                                  \
-        if (!x)                                                                                                        \
+        do                                                                                                             \
         {                                                                                                              \
             ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                     \
             std::exit(EXIT_FAILURE);                                                                                   \
-        }                                                                                                              \
+        } while (0);                                                                                                   \
     }
 
 #define RAIL_LOG(...) ::Rail::Log(::Rail::LogType::Log, __VA_ARGS__)
