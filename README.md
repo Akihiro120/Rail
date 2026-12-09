@@ -39,35 +39,34 @@ Rail builds as a static library (`Rail`, also available as `Rail::Rail`). Includ
 #include "Rail.h"
 ```
 
-By default only the library is built:
+Building Rail directly builds the library, the examples and the tests. The `build/` directory is git-ignored:
 
 ```sh
 cmake -S . -B build
 cmake --build build
+ctest --test-dir build --output-on-failure
+./build/example/Basic/Basic
 ```
 
-To use Rail from another CMake project, add it as a subdirectory and link the target:
+To use Rail from another CMake project, fetch it (or add it as a subdirectory) and link the target. In that case only the library is built:
 
 ```cmake
-add_subdirectory(Rail)
+include(FetchContent)
+FetchContent_Declare(
+    Rail
+    GIT_REPOSITORY https://github.com/Akihiro120/Rail.git
+    GIT_TAG main
+)
+FetchContent_MakeAvailable(Rail)
 target_link_libraries(MyApp PRIVATE Rail::Rail)
 ```
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `RAIL_BUILD_EXAMPLES` | `OFF` | Builds every example project in `example/`. |
-| `RAIL_BUILD_TESTS` | `OFF` | Builds the GoogleTest suite in `test/`. GoogleTest is downloaded on configure. |
+| `RAIL_BUILD_EXAMPLES` | `ON` when Rail is the top-level project, otherwise `OFF` | Builds every example project in `example/`. |
+| `RAIL_BUILD_TESTS` | `ON` when Rail is the top-level project, otherwise `OFF` | Builds the GoogleTest suite in `test/`. GoogleTest is downloaded on configure. |
 
-### Development build (examples + tests)
-
-The `dev` preset turns both options on and builds into `build/`, which is git-ignored:
-
-```sh
-cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev
-./build/example/Basic/Basic
-```
+Either option can be overridden, for example `-DRAIL_BUILD_TESTS=OFF`.
 
 ### Adding an example
 
@@ -77,7 +76,7 @@ Each folder in `example/` that contains a `CMakeLists.txt` is built as its own e
 rail_add_example(MyExample Main.cpp)
 ```
 
-`rail_add_example(<name> <sources>...)` creates a `RailExample_<name>` target linked against Rail, and outputs it to `build/example/<name>/<name>`. Re-run `cmake --preset dev` once so the new folder is picked up.
+`rail_add_example(<name> <sources>...)` creates a `RailExample_<name>` target linked against Rail, and outputs it to `build/example/<name>/<name>`. Re-run `cmake -S . -B build` once so the new folder is picked up.
 
 ---
 
@@ -353,8 +352,7 @@ Rail provides the `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_FATAL`, `RAIL_VALI
 
 ```
 Rail/
-├── CMakeLists.txt            # Rail static library, RAIL_BUILD_* options
-├── CMakePresets.json         # dev preset: examples + tests enabled
+├── CMakeLists.txt            # Rail static library, RAIL_BUILD_* options (ON when top level)
 ├── example/
 │   ├── CMakeLists.txt        # rail_add_example(), picks up every example folder
 │   └── Basic/

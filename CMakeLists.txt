@@ -4,20 +4,28 @@ project(Rail)
 set (CMAKE_CXX_STANDARD 23)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 
-option(RAIL_BUILD_TESTS "Build the Rail test suite" ON)
+# on when building Rail directly, off when Rail is pulled in by another project
+option(RAIL_BUILD_TESTS "Build the Rail test suite" ${PROJECT_IS_TOP_LEVEL})
+option(RAIL_BUILD_EXAMPLES "Build the Rail examples" ${PROJECT_IS_TOP_LEVEL})
 
 set (RAIL_SOURCES
-    src/Network/Network.cpp
-    src/Station/Station.cpp
-    src/Event/EventStore.cpp
+    src/Rail/Network/Network.cpp
+    src/Rail/Station/Station.cpp
+    src/Rail/Event/EventStore.cpp
 )
 
-# the library is shared between the example executable and the tests
-add_library(RailLib STATIC ${RAIL_SOURCES})
-target_include_directories(RailLib PUBLIC src/)
+add_library(${PROJECT_NAME} STATIC ${RAIL_SOURCES})
+add_library(Rail::Rail ALIAS ${PROJECT_NAME})
 
-add_executable(${PROJECT_NAME} Main.cpp)
-target_link_libraries(${PROJECT_NAME} PRIVATE RailLib)
+# consumers only need #include "Rail.h"
+target_include_directories(${PROJECT_NAME} PUBLIC src/)
+
+# the public headers need C++23, so propagate it to anything linking Rail
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_23)
+
+if (RAIL_BUILD_EXAMPLES)
+    add_subdirectory(example)
+endif()
 
 if (RAIL_BUILD_TESTS)
     include(FetchContent)
@@ -26,7 +34,6 @@ if (RAIL_BUILD_TESTS)
         URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.zip
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
-    # prevent overriding the parent project's compiler/linker settings on Windows
     set (gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     set (INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
