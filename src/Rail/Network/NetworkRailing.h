@@ -1,6 +1,6 @@
 #pragma once
-#include "../Station/Station.h"
-#include "Event/EventStore.h"
+#include "Rail/Station/Station.h"
+#include "Rail/Event/EventStore.h"
 #include <exception>
 #include <memory>
 #include <set>

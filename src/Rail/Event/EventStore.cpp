@@ -1,5 +1,5 @@
 #include "EventStore.h"
-#include "Logging.h"
+#include "Rail/Logging.h"
 #include <stdexcept>
 
 namespace Rail

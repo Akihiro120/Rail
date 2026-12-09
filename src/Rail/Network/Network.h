@@ -1,5 +1,5 @@
 #pragma once
-#include "Logging.h"
+#include "Rail/Logging.h"
 #include "NetworkRailing.h"
 #include <functional>
 

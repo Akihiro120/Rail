@@ -1,6 +1,6 @@
 #pragma once
 #include "EventBatch.h"
-#include "Logging.h"
+#include "Rail/Logging.h"
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
