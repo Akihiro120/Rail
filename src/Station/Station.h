@@ -6,7 +6,6 @@
 #include <concepts>
 #include <memory>
 #include <ranges>
-#include <type_traits>
 
 namespace Rail
 {
@@ -31,15 +30,13 @@ namespace Rail
         {
             RAIL_ASSERT(m_EventStore, "Produce called before OnAttach?");
 
-            using E = std::remove_cvref_t<T>;
-            m_EventStore->AddEvent<E>(std::move(event.data), order);
+            m_EventStore->AddEvent<T>(std::move(event.data), order);
         }
 
         template <Concept::IsEvent T> std::ranges::view auto Dispatch()
         {
             RAIL_ASSERT(m_EventStore, "Dispatch called before OnAttach?");
 
-            // using E = std::remove_cvref<T>;
             return m_EventStore->Events<T>() |
                    std::views::filter(
                        [](EventSlot<T>& e)
