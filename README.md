@@ -40,6 +40,15 @@ cmake --build build
 
 This produces a `Rail` executable built from `Main.cpp`, the example below. The `build/` directory is git-ignored.
 
+### Run the tests
+
+The test suite in `test/` uses GoogleTest, which CMake downloads automatically on the first configure. Pass `-DRAIL_BUILD_TESTS=OFF` to skip it.
+
+```sh
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
 ---
 
 ## Example walkthrough
@@ -320,6 +329,7 @@ Rail provides the `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_FATAL`, `RAIL_VALI
 Rail/
 ├── CMakeLists.txt
 ├── Main.cpp                  # Example program (see walkthrough above)
+├── test/                     # GoogleTest suite (EventStore, Station, Network)
 └── src/
     ├── Logging.h             # LogType, log callback, RAIL_* and RAIL_ASSERT macros
     ├── Event/

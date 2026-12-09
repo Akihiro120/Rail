@@ -1,0 +1,11 @@
+set (RAIL_TEST_SOURCES
+    EventStoreTests.cpp
+    StationTests.cpp
+    NetworkTests.cpp
+)
+
+add_executable(RailTests ${RAIL_TEST_SOURCES})
+target_link_libraries(RailTests PRIVATE RailLib GTest::gtest_main)
+
+include(GoogleTest)
+gtest_discover_tests(RailTests)
