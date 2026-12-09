@@ -17,7 +17,7 @@ namespace Rail
         // set callbacks
         void SetLogCallback(LogCallback callback);
 
-        bool IsActive() const;
+        bool IsRunning() const;
         void Exit();
 
     private:

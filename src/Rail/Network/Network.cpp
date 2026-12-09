@@ -40,7 +40,7 @@ namespace Rail
         RAIL_INFO("Enabled log callback");
     }
 
-    bool Network::IsActive() const
+    bool Network::IsRunning() const
     {
         return m_Running;
     }
