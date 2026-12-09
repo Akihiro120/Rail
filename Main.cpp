@@ -1,4 +1,6 @@
 #include "Event/Event.h"
+#include "Event/Ticket.h"
+#include "Logging.h"
 #include "Network/Network.h"
 #include "Station/Station.h"
 #include <print>
@@ -13,10 +15,23 @@ class Producer : public Rail::Station
 public:
     virtual void OnAttach() override
     {
+        Ping ping = {
+            .x = 32,
+        };
+
+        Produce(Rail::CreateTicket(ping));
+
+        Ping ping2 = {
+            .x = 19,
+        };
+        Produce(Rail::CreateTicket(std::move(ping2)));
+
         Produce(
-            Ping{
-                .x = 32,
-            }
+            Rail::CreateTicket(
+                Ping{
+                    .x = 16,
+                }
+            )
         );
     }
 };
@@ -28,7 +43,7 @@ public:
     {
         for (const auto& ping : Dispatch<Ping>())
         {
-            std::print("Before: {}\n", ping->x);
+            RAIL_LOG("Before: {}", ping->x);
             ping.Mutable().x *= 2;
         }
     }
@@ -41,7 +56,7 @@ public:
     {
         for (const auto& ping : Dispatch<Ping>())
         {
-            std::print("After: {}\n", ping->x);
+            RAIL_LOG("After: {}", ping->x);
             ping.Handle();
         }
     }
@@ -54,7 +69,7 @@ public:
     {
         for (const auto& ping : Dispatch<Ping>())
         {
-            std::print("Ping is not handled?\n");
+            RAIL_ERROR("Ping is available?");
         }
     }
 };
