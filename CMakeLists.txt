@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(Rail)
 
 set (CMAKE_CXX_STANDARD 23)
+set (CXX_STANDARD_REQUIRED On)
 
 set (RAIL_SOURCES
     src/Network/Network.cpp
