@@ -27,7 +27,7 @@ namespace Rail
 
         // delete move assignment and constructor
         EventStore(EventStore&&) = delete;
-        EventStore operator=(EventStore&&) = delete;
+        EventStore& operator=(EventStore&&) = delete;
 
         template <typename T> void AddEvent(T&& event, EventOrder order)
         {
