@@ -1,7 +1,12 @@
 #pragma once
+#include "Event/Event.h"
+#include "Event/EventRef.h"
 #include "Event/EventStore.h"
+#include "Event/Ticket.h"
+#include <concepts>
 #include <memory>
 #include <ranges>
+#include <type_traits>
 
 namespace Rail
 {
@@ -21,15 +26,20 @@ namespace Rail
         void Activate();
         void Toggle();
 
-        template <typename T>
-        void Produce(T&& event, EventOrder order = EventOrder::Continue)
+    protected:
+        template <Concept::IsEvent T> void Produce(Ticket<T>&& event, EventOrder order = EventOrder::Continue)
         {
-            m_EventStore->AddEvent(std::forward<T>(event), order);
+            RAIL_ASSERT(m_EventStore, "Produce called before OnAttach?");
+
+            using E = std::remove_cvref_t<T>;
+            m_EventStore->AddEvent<E>(std::move(event.data), order);
         }
 
-        template <typename T>
-        std::ranges::view auto Dispatch()
+        template <Concept::IsEvent T> std::ranges::view auto Dispatch()
         {
+            RAIL_ASSERT(m_EventStore, "Dispatch called before OnAttach?");
+
+            // using E = std::remove_cvref<T>;
             return m_EventStore->Events<T>() |
                    std::views::filter(
                        [](EventSlot<T>& e)
@@ -49,4 +59,10 @@ namespace Rail
         bool m_Active = true;
         std::shared_ptr<EventStore> m_EventStore;
     };
+
+    namespace Concept
+    {
+        template <typename T>
+        concept IsStation = std::derived_from<T, ::Rail::Station>;
+    }
 }

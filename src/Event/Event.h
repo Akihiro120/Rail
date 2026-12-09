@@ -1,4 +1,5 @@
 #pragma once
+#include <concepts>
 
 namespace Rail
 {
@@ -6,4 +7,9 @@ namespace Rail
     {
     };
 
+    namespace Concept
+    {
+        template <typename T>
+        concept IsEvent = std::derived_from<T, ::Rail::Event>;
+    }
 }
