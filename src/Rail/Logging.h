@@ -1,7 +1,7 @@
 #pragma once
 #include <cassert>
+#include <cstdlib>
 #include <format>
-#include <memory>
 #include <string>
 
 namespace Rail
