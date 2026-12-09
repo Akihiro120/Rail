@@ -98,7 +98,6 @@ namespace Rail
         {
             for (EventSlot<T>& event : m_CurrentEvents)
             {
-                event.Handled = false;
                 event.PendingHandled = false;
             }
 
