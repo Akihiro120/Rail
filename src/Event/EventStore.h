@@ -64,6 +64,7 @@ namespace Rail
             }
 
             EventBatch<T>& batch = static_cast<EventBatch<T>&>(*it->second);
+            m_StagedBatches.insert(std::type_index(typeid(T)));
 
             return batch.m_CurrentEvents;
         }
