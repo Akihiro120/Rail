@@ -6,7 +6,7 @@ namespace Rail
 {
     // this will act as a payload when used in Produce<T>() @ Station.
     // users can choose to copy data into it, or move data into it
-    // NOTE: this can be used as an payload for the event, and extra data
+    // NOTE: this can be used as an payload for the event, and metadata
     template <typename T> struct Ticket
     {
         T data;
