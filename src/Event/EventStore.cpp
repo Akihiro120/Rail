@@ -12,17 +12,21 @@ namespace Rail
 
     void EventStore::CommitEvents()
     {
-        for (auto& [_, batch] : m_EventBatch)
+        for (auto& id : m_StagedBatches)
         {
-            batch->Commit();
+            m_EventBatch[id]->Commit();
         }
+
+        m_StagedBatches.clear();
     }
 
     void EventStore::ClearStaged()
     {
-        for (auto& [_, batch] : m_EventBatch)
+        for (auto& id : m_StagedBatches)
         {
-            batch->ClearStaged();
+            m_EventBatch[id]->ClearStaged();
         }
+
+        m_StagedBatches.clear();
     }
 }

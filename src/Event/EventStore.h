@@ -1,6 +1,7 @@
 #pragma once
 #include "EventBatch.h"
 #include "Logging.h"
+#include <set>
 #include <typeindex>
 #include <unordered_map>
 
@@ -49,6 +50,8 @@ namespace Rail
                 batch.AddNextEvent(std::forward<T>(event));
                 break;
             }
+
+            m_StagedBatches.insert(std::type_index(typeid(T)));
         }
 
         template <typename T> std::vector<EventSlot<T>>& Events()
@@ -71,5 +74,6 @@ namespace Rail
 
     private:
         std::unordered_map<std::type_index, std::unique_ptr<IEventBatch>> m_EventBatch;
+        std::set<std::type_index> m_StagedBatches;
     };
 }
