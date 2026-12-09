@@ -2,11 +2,13 @@
 #include <cassert>
 #include <format>
 #include <memory>
+#include <string>
 
 namespace Rail
 {
     enum class LogType
     {
+        Log,
         Info,
         Warn,
         Fatal,
@@ -19,10 +21,10 @@ namespace Rail
 
     namespace Internal
     {
-        inline std::unique_ptr<LogCallback> s_LogCallback = nullptr;
-        inline void SetLogCallback(std::unique_ptr<LogCallback> callback)
+        inline LogCallback s_LogCallback = nullptr;
+        inline void SetLogCallback(LogCallback callback)
         {
-            s_LogCallback = std::move(callback);
+            s_LogCallback = callback;
         }
     }
 
@@ -43,8 +45,18 @@ namespace Rail
 
 #define RAIL_ASSERT_LOG_CALLBACK() assert(Rail::s_LogCallback);
 
-#define RAIL_INFO(...) ::Rail::Log(LogType::Info, __VA_ARGS__)
-#define RAIL_WARN(...) ::Rail::Log(LogType::Warn, __VA_ARGS__)
-#define RAIL_FATAL(...) ::Rail::Log(LogType::Fatal, __VA_ARGS__)
-#define RAIL_VALIDATION(...) ::Rail::Log(LogType::Validation, __VA_ARGS__)
-#define RAIL_ERROR(...) ::Rail::Log(LogType::Error, __VA_ARGS__)
+#define RAIL_ASSERT(x, ...)                                                                                            \
+    {                                                                                                                  \
+        if (!x)                                                                                                        \
+        {                                                                                                              \
+            ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                     \
+            std::exit(EXIT_FAILURE);                                                                                   \
+        }                                                                                                              \
+    }
+
+#define RAIL_LOG(...) ::Rail::Log(::Rail::LogType::Log, __VA_ARGS__)
+#define RAIL_INFO(...) ::Rail::Log(::Rail::LogType::Info, __VA_ARGS__)
+#define RAIL_WARN(...) ::Rail::Log(::Rail::LogType::Warn, __VA_ARGS__)
+#define RAIL_FATAL(...) ::Rail::Log(::Rail::LogType::Fatal, __VA_ARGS__)
+#define RAIL_VALIDATION(...) ::Rail::Log(Rail::LogType::Validation, __VA_ARGS__)
+#define RAIL_ERROR(...) ::Rail::Log(Rail::LogType::Error, __VA_ARGS__)

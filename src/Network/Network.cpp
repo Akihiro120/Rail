@@ -36,7 +36,7 @@ namespace Rail
 
     void Network::SetLogCallback(LogCallback callback)
     {
-        Internal::SetLogCallback(std::make_unique<LogCallback>(callback));
+        Internal::SetLogCallback(callback);
         RAIL_INFO("Enabled log callback");
     }
 }
