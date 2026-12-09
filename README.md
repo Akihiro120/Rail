@@ -31,40 +31,66 @@ Each call to `Network::Tick()` runs every active Station once, **in the order th
 - CMake **3.25+**
 - A compiler with **C++23** support, including `<print>` (for example MSVC 19.37+, GCC 14+, or Clang 18+ with libc++)
 
-### Build and run
+### Build
+
+Rail builds as a static library (`Rail`, also available as `Rail::Rail`). Include everything with a single header:
+
+```cpp
+#include "Rail.h"
+```
+
+By default only the library is built:
 
 ```sh
 cmake -S . -B build
 cmake --build build
 ```
 
-This produces a `Rail` executable built from `Main.cpp`, the example below. The `build/` directory is git-ignored.
+To use Rail from another CMake project, add it as a subdirectory and link the target:
 
-### Run the tests
+```cmake
+add_subdirectory(Rail)
+target_link_libraries(MyApp PRIVATE Rail::Rail)
+```
 
-The test suite in `test/` uses GoogleTest, which CMake downloads automatically on the first configure. Pass `-DRAIL_BUILD_TESTS=OFF` to skip it.
+| Option | Default | Description |
+| --- | --- | --- |
+| `RAIL_BUILD_EXAMPLES` | `OFF` | Builds every example project in `example/`. |
+| `RAIL_BUILD_TESTS` | `OFF` | Builds the GoogleTest suite in `test/`. GoogleTest is downloaded on configure. |
+
+### Development build (examples + tests)
+
+The `dev` preset turns both options on and builds into `build/`, which is git-ignored:
 
 ```sh
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+./build/example/Basic/Basic
 ```
+
+### Adding an example
+
+Each folder in `example/` that contains a `CMakeLists.txt` is built as its own example. To add one, create a folder, for example `example/MyExample/`, with your sources and a one-line `CMakeLists.txt`:
+
+```cmake
+rail_add_example(MyExample Main.cpp)
+```
+
+`rail_add_example(<name> <sources>...)` creates a `RailExample_<name>` target linked against Rail, and outputs it to `build/example/<name>/<name>`. Re-run `cmake --preset dev` once so the new folder is picked up.
 
 ---
 
 ## Example walkthrough
 
-`Main.cpp` builds a four-Station pipeline. Three `Ping` events are produced, doubled, read and consumed. A final Station then checks that nothing is left over.
+`example/Basic/Main.cpp` builds a four-Station pipeline. Three `Ping` events are produced, doubled, read and consumed. A final Station then checks that nothing is left over.
 
 ### 1. Define an event
 
 An event is any struct that derives from `Rail::Event` (enforced by the `Rail::Concept::IsEvent` concept). Rail keeps each event type in its own batch.
 
 ```cpp
-#include "Event/Event.h"
-#include "Event/Ticket.h"
-#include "Logging.h"
-#include "Network/Network.h"
-#include "Station/Station.h"
+#include "Rail.h"
 #include <print>
 
 struct Ping : public Rail::Event
@@ -327,23 +353,30 @@ Rail provides the `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_FATAL`, `RAIL_VALI
 
 ```
 Rail/
-├── CMakeLists.txt
-├── Main.cpp                  # Example program (see walkthrough above)
+├── CMakeLists.txt            # Rail static library, RAIL_BUILD_* options
+├── CMakePresets.json         # dev preset: examples + tests enabled
+├── example/
+│   ├── CMakeLists.txt        # rail_add_example(), picks up every example folder
+│   └── Basic/
+│       ├── CMakeLists.txt
+│       └── Main.cpp          # Example program (see walkthrough above)
 ├── test/                     # GoogleTest suite (EventStore, Station, Network)
 └── src/
-    ├── Logging.h             # LogType, log callback, RAIL_* and RAIL_ASSERT macros
-    ├── Event/
-    │   ├── Event.h           # Event base type, IsEvent concept
-    │   ├── Ticket.h          # Ticket payload, CreateTicket
-    │   ├── EventBatch.h      # EventSlot, IEventBatch, EventBatch
-    │   ├── EventRef.h        # EventRef handle returned by Dispatch
-    │   ├── EventStore.h      # EventOrder, EventStore
-    │   └── EventStore.cpp
-    ├── Network/
-    │   ├── Network.h/.cpp    # Network: setup and ticking
-    │   └── NetworkRailing.h  # Ordered Station registration, shared EventStore
-    └── Station/
-        └── Station.h/.cpp    # Station base class, Produce / Dispatch, IsStation concept
+    ├── Rail.h                # Single include for the whole library
+    └── Rail/                 # Library headers/sources, included as "Rail/..."
+        ├── Logging.h             # LogType, log callback, RAIL_* and RAIL_ASSERT macros
+        ├── Event/
+        │   ├── Event.h           # Event base type, IsEvent concept
+        │   ├── Ticket.h          # Ticket payload, CreateTicket
+        │   ├── EventBatch.h      # EventSlot, IEventBatch, EventBatch
+        │   ├── EventRef.h        # EventRef handle returned by Dispatch
+        │   ├── EventStore.h      # EventOrder, EventStore
+        │   └── EventStore.cpp
+        ├── Network/
+        │   ├── Network.h/.cpp    # Network: setup and ticking
+        │   └── NetworkRailing.h  # Ordered Station registration, shared EventStore
+        └── Station/
+            └── Station.h/.cpp    # Station base class, Produce / Dispatch, IsStation concept
 ```
 
 ---
