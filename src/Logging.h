@@ -46,16 +46,14 @@ namespace Rail
 #define RAIL_ASSERT_LOG_CALLBACK() assert(Rail::s_LogCallback);
 
 #define RAIL_ASSERT(x, ...)                                                                                            \
+    do                                                                                                                 \
     {                                                                                                                  \
-        do                                                                                                             \
+        if (!(x))                                                                                                      \
         {                                                                                                              \
-            if (!x)                                                                                                    \
-            {                                                                                                          \
-                ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                 \
-                std::exit(EXIT_FAILURE);                                                                               \
-            }                                                                                                          \
-        } while (0);                                                                                                   \
-    }
+            ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                     \
+            std::exit(EXIT_FAILURE);                                                                                   \
+        }                                                                                                              \
+    } while (0)
 
 #define RAIL_LOG(...) ::Rail::Log(::Rail::LogType::Log, __VA_ARGS__)
 #define RAIL_INFO(...) ::Rail::Log(::Rail::LogType::Info, __VA_ARGS__)
