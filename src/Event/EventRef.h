@@ -25,7 +25,8 @@ namespace Rail
 
         void Handle() const
         {
-            m_Slot->Handled = true;
+            // m_Slot->Handled = true;
+            m_Slot->PendingHandled = true;
         }
 
         T& Mutable() const

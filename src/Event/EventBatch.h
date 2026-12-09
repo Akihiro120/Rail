@@ -10,6 +10,7 @@ namespace Rail
     {
         T Event;
         bool Handled = false;
+        bool PendingHandled = false;
     };
 
     // an interface for type erasure in storage
@@ -70,6 +71,11 @@ namespace Rail
 
         virtual void Commit() override
         {
+            for (EventSlot<T>& event : m_CurrentEvents)
+            {
+                event.Handled |= event.PendingHandled;
+            }
+
             // move the events from Staged into Current
             m_CurrentEvents.insert(
                 m_CurrentEvents.end(),
