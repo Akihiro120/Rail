@@ -1,6 +1,7 @@
 #pragma once
 #include "../Station/Station.h"
 #include "Event/EventStore.h"
+#include <exception>
 #include <memory>
 #include <set>
 #include <vector>
@@ -18,29 +19,29 @@ namespace Rail
 
         ~NetworkRailing() = default;
 
-        template <typename T>
-        void AddStation()
+        template <Concept::IsStation T> void AddStation()
         {
             // ensure the station made is a newly added one
             if (!m_ExistingStations.contains(std::type_index(typeid(T))))
             {
-                std::unique_ptr<Station> station = std::make_unique<T>(T());
-
-                if (!station)
+                try
                 {
-                    RAIL_ERROR("Failed to construct station of type");
-                    return;
+                    std::unique_ptr<Station> station = std::make_unique<T>();
+
+                    // run OnAttach for newly added stations
+                    station->m_EventStore = m_EventStore;
+                    station->OnAttach();
+                    m_EventStore->CommitEvents();
+
+                    // add station to railing
+                    m_Stations.push_back(std::move(station));
+                    m_ExistingStations.insert(std::type_index(typeid(T)));
+                    RAIL_INFO("Station has been added");
                 }
-
-                // run OnAttach for newly added stations
-                station->m_EventStore = m_EventStore;
-                station->OnAttach();
-                m_EventStore->CommitEvents();
-
-                // add station to railing
-                m_Stations.push_back(std::move(station));
-                m_ExistingStations.insert(std::type_index(typeid(T)));
-                RAIL_INFO("Station has been added");
+                catch (std::exception& e)
+                {
+                    RAIL_ERROR("{}", e.what());
+                }
 
                 return;
             }
