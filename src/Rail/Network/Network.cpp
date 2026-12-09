@@ -39,4 +39,14 @@ namespace Rail
         Internal::SetLogCallback(callback);
         RAIL_INFO("Enabled log callback");
     }
+
+    bool Network::IsActive() const
+    {
+        return m_Running;
+    }
+
+    void Network::Exit()
+    {
+        m_Running = false;
+    }
 }

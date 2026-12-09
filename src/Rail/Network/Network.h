@@ -1,6 +1,6 @@
 #pragma once
-#include "Rail/Logging.h"
 #include "NetworkRailing.h"
+#include "Rail/Logging.h"
 #include <functional>
 
 namespace Rail
@@ -17,7 +17,11 @@ namespace Rail
         // set callbacks
         void SetLogCallback(LogCallback callback);
 
+        bool IsActive() const;
+        void Exit();
+
     private:
         NetworkRailing m_Railing;
+        bool m_Running = true;
     };
 }
