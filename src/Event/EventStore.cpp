@@ -17,4 +17,12 @@ namespace Rail
             batch->Commit();
         }
     }
+
+    void EventStore::ClearStaged()
+    {
+        for (auto& [_, batch] : m_EventBatch)
+        {
+            batch->ClearStaged();
+        }
+    }
 }

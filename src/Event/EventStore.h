@@ -66,6 +66,7 @@ namespace Rail
         }
 
         void Clear();
+        void ClearStaged();
         void CommitEvents();
 
     private:

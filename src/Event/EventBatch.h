@@ -17,6 +17,7 @@ namespace Rail
 
         virtual void Clear() = 0;
         virtual void Commit() = 0;
+        virtual void ClearStaged() = 0;
     };
 
     // this holds the events of a specific type
@@ -74,6 +75,11 @@ namespace Rail
                 std::make_move_iterator(m_StagedEvents.end())
             );
 
+            m_StagedEvents.clear();
+        }
+
+        virtual void ClearStaged() override
+        {
             m_StagedEvents.clear();
         }
 

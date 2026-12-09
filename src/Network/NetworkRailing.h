@@ -40,6 +40,8 @@ namespace Rail
                 }
                 catch (std::exception& e)
                 {
+                    // We failed to create and attach the station, discard all staged at this point
+                    m_EventStore->ClearStaged();
                     RAIL_ERROR("{}", e.what());
                 }
 
