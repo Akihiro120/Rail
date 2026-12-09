@@ -63,7 +63,7 @@ namespace Rail
             m_CurrentEvents.clear();
 
             // move the contents of the next events to the current for the next tick
-            m_CurrentEvents = std::move(m_NextEvents);
+            std::swap(m_CurrentEvents, m_NextEvents);
 
             // clear so we dont use invalid data
             m_NextEvents.clear();
