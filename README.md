@@ -230,14 +230,14 @@ At the end of the tick, the event store is cleared and the `Ping` events are dis
 
 ```
  Produce(e, Continue) ──► staged ──(Station finishes)──► current ──► Dispatch / Handle
- Produce(e, Defer)    ──► next   ──(end of tick)──────► current (next tick)
+ Produce(e, Defer)    ──► staged ──(Station finishes)──► next ──(end of tick)──► current (next tick)
                                    end of tick: current is cleared
 ```
 
 1. **Produce:** `Produce(Rail::CreateTicket(event), order)` queues an event.
    - `EventOrder::Continue` (the default) stages the event. It becomes visible once the producing Station's `OnAttach` or `OnTick` returns, so Stations later in the **same tick** can see it.
-   - `EventOrder::Defer` holds the event back until the **next tick**.
-2. **Commit:** After each Station runs, the Network moves staged events into the current list.
+   - `EventOrder::Defer` also stages the event. Once the producing Station returns, it moves to the next-tick list and is held back until the **next tick**.
+2. **Commit:** After each Station runs, the Network moves staged `Continue` events into the current list and staged `Defer` events into the next-tick list.
 3. **Dispatch:** `Dispatch<T>()` returns a lazy range over current events of type `T` that have not been handled yet.
 4. **Handle:** `Handle()` hides an event from every Station that runs afterwards.
 5. **Clear:** At the end of the tick, current events are dropped and deferred events become the current events for the next tick.
