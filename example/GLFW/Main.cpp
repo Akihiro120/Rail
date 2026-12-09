@@ -92,7 +92,7 @@ int main()
         }
     );
 
-    while (network.IsActive())
+    while (network.IsRunning())
     {
         network.Tick();
     }
