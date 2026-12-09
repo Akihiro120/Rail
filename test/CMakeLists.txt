@@ -5,7 +5,7 @@ set (RAIL_TEST_SOURCES
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})
-target_link_libraries(RailTests PRIVATE RailLib GTest::gtest_main)
+target_link_libraries(RailTests PRIVATE Rail::Rail GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(RailTests)

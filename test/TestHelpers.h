@@ -1,6 +1,6 @@
 #pragma once
-#include "Event/Event.h"
-#include "Logging.h"
+#include "Rail/Event/Event.h"
+#include "Rail/Logging.h"
 #include <memory>
 #include <string>
 #include <vector>
