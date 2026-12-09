@@ -15,7 +15,7 @@ namespace Rail
     template <std::derived_from<Event> E> Ticket<E> CreateTicket(E event)
     {
         return Ticket<E>{
-            .data = event,
+            .data = std::move(event),
         };
     }
 }
