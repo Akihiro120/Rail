@@ -74,6 +74,7 @@ namespace Rail
             for (EventSlot<T>& event : m_CurrentEvents)
             {
                 event.Handled |= event.PendingHandled;
+                event.PendingHandled = false;
             }
 
             // move the events from Staged into Current
