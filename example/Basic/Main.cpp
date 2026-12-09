@@ -1,8 +1,4 @@
-#include "Event/Event.h"
-#include "Event/Ticket.h"
-#include "Logging.h"
-#include "Network/Network.h"
-#include "Station/Station.h"
+#include "Rail.h"
 #include <print>
 
 struct Ping : public Rail::Event
