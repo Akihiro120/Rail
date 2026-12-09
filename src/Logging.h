@@ -1,6 +1,7 @@
 #pragma once
 #include <cassert>
 #include <format>
+#include <memory>
 
 namespace Rail
 {
@@ -26,8 +27,7 @@ namespace Rail
     }
 
     // log to the callback supplied above
-    template <typename... Args>
-    static void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
+    template <typename... Args> static void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
         // check if the log callback is valid, if not then dont do anything
         if (!Internal::s_LogCallback)
