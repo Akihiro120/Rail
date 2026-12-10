@@ -1,6 +1,7 @@
 #pragma once
 #include "Rail/Event/EventStore.h"
 #include "Rail/Station/Station.h"
+#include <concepts>
 #include <exception>
 #include <memory>
 #include <set>
@@ -20,6 +21,7 @@ namespace Rail
         ~NetworkRailing() = default;
 
         template <Concept::IsStation T, typename... Args>
+            requires std::constructible_from<T, Args...>
         void AddStation(Args&&... args)
         {
             // ensure the station made is a newly added one
