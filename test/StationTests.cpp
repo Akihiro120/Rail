@@ -36,28 +36,28 @@ namespace
     class AttachProducer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnAttach() override
         {
-            Produce(Rail::CreateTicket(Ping{.x = 1}));
-            Produce(Rail::CreateTicket(Ping{.x = 2}));
-            Produce(Rail::CreateTicket(Ping{.x = 3}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 1}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 2}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 3}));
         }
     };
 
     class TickProducer : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            Produce(Rail::CreateTicket(Ping{.x = 10}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 10}));
 
             // events produced this turn are staged, so this station doesnt see them yet
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 (void)ping;
                 ++Observed::SameTickSeen;
@@ -68,11 +68,11 @@ namespace
     class Reader : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 Observed::Seen.push_back(ping->x);
             }
@@ -82,11 +82,11 @@ namespace
     class LaterReader : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 Observed::SeenLater.push_back(ping->x);
             }
@@ -96,11 +96,11 @@ namespace
     class Doubler : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            for (auto ping : Dispatch<Ping>())
+            for (auto ping : m_PingIn.Dispatch())
             {
                 ping.Mutable().x *= 2;
             }
@@ -110,11 +110,11 @@ namespace
     class EvenHandler : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            for (auto ping : Dispatch<Ping>())
+            for (auto ping : m_PingIn.Dispatch())
             {
                 if (ping->x % 2 == 0)
                 {
@@ -123,7 +123,7 @@ namespace
             }
 
             // handles are staged until this station finishes, so it still sees them
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 Observed::Seen.push_back(ping->x);
             }
@@ -133,36 +133,36 @@ namespace
     class CopyingProducer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<CountingEvent>;
+        Rail::Output<CountingEvent> m_CountingEventOut{this};
 
         void OnAttach() override
         {
             CountingEvent event(5);
-            Produce(Rail::CreateTicket(event));
+            m_CountingEventOut.Produce(Rail::CreateTicket(event));
         }
     };
 
     class MovingProducer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<CountingEvent>;
+        Rail::Output<CountingEvent> m_CountingEventOut{this};
 
         void OnAttach() override
         {
             CountingEvent event(5);
-            Produce(Rail::CreateTicket(std::move(event)));
-            Produce(Rail::CreateTicket(CountingEvent(6)));
+            m_CountingEventOut.Produce(Rail::CreateTicket(std::move(event)));
+            m_CountingEventOut.Produce(Rail::CreateTicket(CountingEvent(6)));
         }
     };
 
     class CountingReader : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<CountingEvent>;
+        Rail::Input<CountingEvent> m_CountingEventIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            for (const auto& event : Dispatch<CountingEvent>())
+            for (const auto& event : m_CountingEventIn.Dispatch())
             {
                 const CountingEvent& ref = event;
                 Observed::Seen.push_back(ref.value);

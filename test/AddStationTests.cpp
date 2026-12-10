@@ -132,7 +132,7 @@ namespace
     class AttachUsesArgStation : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Output<Ping> m_PingOut{this};
 
         explicit AttachUsesArgStation(int value) : m_Value(value)
         {
@@ -141,7 +141,7 @@ namespace
         void OnAttach() override
         {
             Observed::Values.push_back(m_Value);
-            Produce(Rail::CreateTicket(Ping{.x = m_Value}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = m_Value}));
         }
 
     private:
@@ -151,11 +151,11 @@ namespace
     class PingReader : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 Observed::Values.push_back(ping->x);
             }

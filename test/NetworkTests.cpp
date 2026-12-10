@@ -63,34 +63,34 @@ namespace
     class Producer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnAttach() override
         {
-            Produce(Rail::CreateTicket(Ping{.x = 1}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 1}));
         }
     };
 
     class DeferringProducer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext tick) override
         {
             // tag each event with the tick it was produced on
-            Produce(Rail::CreateTicket(Ping{.x = Observed::Tick}), Rail::EventOrder::Defer);
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = Observed::Tick}), Rail::EventOrder::Defer);
         }
     };
 
     class Reader : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 Observed::Seen.push_back(ping->x);
             }
@@ -101,17 +101,17 @@ namespace
     class ThrowingAttach : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnAttach() override
         {
-            for (auto ping : Dispatch<Ping>())
+            for (auto ping : m_PingIn.Dispatch())
             {
                 ping.Handle();
             }
-            Produce(Rail::CreateTicket(Ping{.x = 99}));
-            Produce(Rail::CreateTicket(Ping{.x = 100}), Rail::EventOrder::Defer);
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 99}));
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 100}), Rail::EventOrder::Defer);
 
             throw std::runtime_error("attach failed");
         }
@@ -355,13 +355,13 @@ namespace
     class ExitRequester : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
+        Rail::Output<Rail::NetworkEvents::Exit> m_ExitOut{this};
 
         void OnTick(Rail::TickContext tick) override
         {
             if (tick.Tick == ExitTick)
             {
-                Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit{}));
+                m_ExitOut.Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit{}));
             }
         }
     };
@@ -370,11 +370,11 @@ namespace
     class ExitHandler : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Rail::NetworkEvents::Exit>;
+        Rail::Input<Rail::NetworkEvents::Exit> m_ExitIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (auto exit : Dispatch<Rail::NetworkEvents::Exit>())
+            for (auto exit : m_ExitIn.Dispatch())
             {
                 exit.Handle();
             }

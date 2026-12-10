@@ -42,13 +42,13 @@ namespace
     class Producer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext) override
         {
             for (int i = 1; i <= 3; ++i)
             {
-                Produce(Rail::CreateTicket(Ping{.x = i}));
+                m_PingOut.Produce(Rail::CreateTicket(Ping{.x = i}));
             }
         }
     };
@@ -57,11 +57,11 @@ namespace
     class DeferringProducer : public Rail::Station
     {
     public:
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext) override
         {
-            Produce(Rail::CreateTicket(Ping{.x = 10}), Rail::EventOrder::Defer);
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 10}), Rail::EventOrder::Defer);
         }
     };
 
@@ -70,11 +70,11 @@ namespace
     class Observer : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : Observe<Ping>())
+            for (const Ping* ping : m_PingIn.Observe())
             {
                 Out.push_back(ping->x);
             }
@@ -88,11 +88,11 @@ namespace
     class Dispatcher : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 Observed::Dispatched.push_back(ping->x);
             }
@@ -103,11 +103,11 @@ namespace
     class EvenHandler : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (auto ping : Dispatch<Ping>())
+            for (auto ping : m_PingIn.Dispatch())
             {
                 if (ping->x % 2 == 0)
                 {
@@ -121,11 +121,11 @@ namespace
     class Multiplier : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (auto ping : Dispatch<Ping>())
+            for (auto ping : m_PingIn.Dispatch())
             {
                 ping.Mutable().x *= 10;
             }
@@ -136,13 +136,13 @@ namespace
     class ProduceThenObserve : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
-        using Writes = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
+        Rail::Output<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext) override
         {
-            Produce(Rail::CreateTicket(Ping{.x = 5}));
-            for (const Ping* ping : Observe<Ping>())
+            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 5}));
+            for (const Ping* ping : m_PingIn.Observe())
             {
                 Observed::First.push_back(ping->x);
             }
@@ -153,15 +153,15 @@ namespace
     class HandleThenObserve : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (auto ping : Dispatch<Ping>())
+            for (auto ping : m_PingIn.Dispatch())
             {
                 ping.Handle();
             }
-            for (const Ping* ping : Observe<Ping>())
+            for (const Ping* ping : m_PingIn.Observe())
             {
                 Observed::First.push_back(ping->x);
             }
@@ -172,17 +172,17 @@ namespace
     class AddressRecorder : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : Observe<Ping>())
+            for (const Ping* ping : m_PingIn.Observe())
             {
                 Observed::Addresses.push_back(ping);
             }
 
             std::size_t i = 0;
-            for (const auto& ping : Dispatch<Ping>())
+            for (const auto& ping : m_PingIn.Dispatch())
             {
                 EXPECT_EQ(&*ping, Observed::Addresses[i++]);
             }
@@ -193,11 +193,11 @@ namespace
     class TypeProbe : public Rail::Station
     {
     public:
-        using Reads = Rail::DepsList<Ping>;
+        Rail::Input<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            using ObserveRange = decltype(Observe<Ping>());
+            using ObserveRange = decltype(m_PingIn.Observe());
             static_assert(std::ranges::view<ObserveRange>);
             static_assert(std::is_same_v<std::ranges::range_value_t<ObserveRange>, const Ping*>);
 
@@ -208,7 +208,7 @@ namespace
     private:
         void ObserveFromConst() const
         {
-            for (const Ping* ping : Observe<Ping>())
+            for (const Ping* ping : m_PingIn.Observe())
             {
                 Observed::First.push_back(ping->x);
             }

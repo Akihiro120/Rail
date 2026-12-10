@@ -9,7 +9,7 @@ struct Ping : public Rail::Event
 class Producer : public Rail::Station
 {
 public:
-    using Writes = Rail::DepsList<Ping>;
+    Rail::Output<Ping> m_PingOut{this};
 
     virtual void OnAttach() override
     {
@@ -17,14 +17,14 @@ public:
             .x = 32,
         };
 
-        Produce(Rail::CreateTicket(ping));
+        m_PingOut.Produce(Rail::CreateTicket(ping));
 
         Ping ping2 = {
             .x = 19,
         };
-        Produce(Rail::CreateTicket(std::move(ping2)));
+        m_PingOut.Produce(Rail::CreateTicket(std::move(ping2)));
 
-        Produce(
+        m_PingOut.Produce(
             Rail::CreateTicket(
                 Ping{
                     .x = 16,
@@ -37,11 +37,11 @@ public:
 class Doubler : public Rail::Station
 {
 public:
-    using Reads = Rail::DepsList<Ping>;
+    Rail::Input<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
-        for (auto ping : Dispatch<Ping>())
+        for (auto ping : m_PingIn.Dispatch())
         {
             RAIL_LOG("Before: {}", ping->x);
             ping.Mutable().x *= 2;
@@ -52,11 +52,11 @@ public:
 class Reader : public Rail::Station
 {
 public:
-    using Reads = Rail::DepsList<Ping>;
+    Rail::Input<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
-        for (auto ping : Dispatch<Ping>())
+        for (auto ping : m_PingIn.Dispatch())
         {
             RAIL_LOG("After: {}", ping->x);
             ping.Handle();
@@ -67,11 +67,11 @@ public:
 class Validator : public Rail::Station
 {
 public:
-    using Reads = Rail::DepsList<Ping>;
+    Rail::Input<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
-        for (const auto& ping : Dispatch<Ping>())
+        for (const auto& ping : m_PingIn.Dispatch())
         {
             RAIL_ERROR("Ping is available?");
         }
