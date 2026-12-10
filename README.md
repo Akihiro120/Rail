@@ -103,7 +103,7 @@ struct Ping : public Rail::Event
 Derive from `Rail::Station` and override one or both of these hooks:
 
 - `OnAttach()` runs once, when the Station is added.
-- `OnTick()` runs on every tick.
+- `OnTick(TickContext)` runs on every tick.
 
 **Producer** emits three `Ping` events when it is attached. Events are wrapped in a `Rail::Ticket` with `Rail::CreateTicket`, which lets you either copy an existing event in or move it in. The events are committed straight away, so they are ready for the first tick.
 
@@ -143,9 +143,9 @@ public:
 class Doubler : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
-        for (const auto& ping : Dispatch<Ping>())
+        for (auto ping : Dispatch<Ping>())
         {
             RAIL_LOG("Before: {}", ping->x);
             ping.Mutable().x *= 2;
@@ -160,9 +160,9 @@ public:
 class Reader : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
-        for (const auto& ping : Dispatch<Ping>())
+        for (auto ping : Dispatch<Ping>())
         {
             RAIL_LOG("After: {}", ping->x);
             ping.Handle();
@@ -177,7 +177,7 @@ public:
 class Validator : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
         for (const auto& ping : Dispatch<Ping>())
         {
@@ -193,7 +193,7 @@ public:
 int main()
 {
     Rail::Network network;
-    network.SetLogCallback(
+    Rail::SetLogCallback(
         [](Rail::LogType, const char* msg)
         {
             std::print("{}\n", msg);
@@ -210,7 +210,7 @@ int main()
         }
     );
 
-    network.Tick();
+    network.Tick(0.0);
 }
 ```
 
@@ -251,7 +251,7 @@ At the end of the tick, the event store is cleared and the `Ping` events are dis
 | --- | --- |
 | `Rail::Network` | Top-level object. It owns the railing, runs ticks, and holds the log callback. |
 | `Rail::NetworkRailing` | Holds the ordered list of Stations and the shared `EventStore`. You fill it inside `Network::CreateRailing`. |
-| `Rail::Station` | Base class for your systems. Override `OnAttach()` and/or `OnTick()`. |
+| `Rail::Station` | Base class for your systems. Override `OnAttach()` and/or `OnTick(TickContext)`. |
 | `Rail::Event` | Base struct for event types. |
 | `Rail::Ticket<T>` | Payload wrapper passed to `Produce`. Build one with `Rail::CreateTicket(event)`. |
 | `Rail::EventStore` | Type-erased storage with one `EventBatch<T>` per event type, created the first time a type is produced or dispatched. |
@@ -286,9 +286,8 @@ If a Station's `OnAttach()` throws, every event it staged is discarded, the erro
 
 | Member | Description |
 | --- | --- |
-| `void SetLogCallback(LogCallback cb)` | Sets the function that receives all log messages. |
 | `void CreateRailing(std::function<void(NetworkRailing&)> fn)` | Calls `fn` so you can register Stations. |
-| `void Tick()` | Runs `OnTick()` on each active Station in insertion order, commits events after each one, then clears the event store. |
+| `void Tick(double dt)` | Runs `OnTick(TickContext)` on each active Station in insertion order, commits events after each one, then clears the event store. |
 
 ### `Rail::NetworkRailing`
 
@@ -301,7 +300,7 @@ If a Station's `OnAttach()` throws, every event it staged is discarded, the erro
 | Member | Description |
 | --- | --- |
 | `virtual void OnAttach()` | Called once when the Station is added. |
-| `virtual void OnTick()` | Called once per tick while the Station is active. |
+| `virtual void OnTick(TickContext tick)` | Called once per tick while the Station is active. |
 | `void Produce(Ticket<T>&& ticket, EventOrder order = Continue)` | Queues the event held by `ticket`. |
 | `auto Dispatch<T>()` | Returns a range of `EventRef<T>` over unhandled events of type `T`. If no `T` has ever been produced, the range is empty (an empty batch for `T` is created, and `New event batch created` is logged). |
 | `Activate()` / `Deactivate()` / `Toggle()` / `IsActive()` | Control whether the Station runs during `Tick()`. |
@@ -326,10 +325,10 @@ If a Station's `OnAttach()` throws, every event it staged is discarded, the erro
 
 ## Logging
 
-`Rail::LogType` has six levels: `Log`, `Info`, `Warn`, `Fatal`, `Validation` and `Error`. Rail sends every message to the callback set with `Network::SetLogCallback`. Your callback decides what to do with each level, such as print it, ignore it or abort. If no callback is set, logging does nothing.
+`Rail::LogType` has six levels: `Log`, `Info`, `Warn`, `Fatal`, `Validation` and `Error`. Rail sends every message to the callback set with `Rail::SetLogCallback`. The callback is global to the process, so set it once, before creating a `Network`. Your callback decides what to do with each level, such as print it, ignore it or abort. If no callback is set, logging does nothing.
 
 ```cpp
-network.SetLogCallback(
+Rail::SetLogCallback(
     [](Rail::LogType type, const char* msg)
     {
         if (type == Rail::LogType::Error)
