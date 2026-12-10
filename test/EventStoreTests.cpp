@@ -1,6 +1,8 @@
+#include "Rail/Event/EventRef.h"
 #include "Rail/Event/EventStore.h"
 #include "TestHelpers.h"
 #include <gtest/gtest.h>
+#include <type_traits>
 
 using namespace RailTest;
 
@@ -15,6 +17,20 @@ namespace
         }
         return values;
     }
+
+    // FindUnhandled and GetFirst are read-only: they hand out const pointers, never an EventRef
+    using StoreRef = const Rail::EventStore&;
+    static_assert(std::is_same_v<decltype(std::declval<StoreRef>().FindUnhandled<Ping>()), const Ping*>);
+    static_assert(std::is_same_v<decltype(std::declval<StoreRef>().GetFirst<Ping>()), const Ping*>);
+
+    template <typename R>
+    concept CanHandle = requires(R& r) { r.Handle(); };
+
+    template <typename R>
+    concept CanMutate = requires(R& r) { r.Mutable(); };
+
+    static_assert(CanHandle<Rail::EventRef<Ping>>, "Dispatched refs must allow Handle()");
+    static_assert(CanMutate<Rail::EventRef<Ping>>, "Dispatched refs must allow Mutable()");
 }
 
 TEST(EventStore, EventsIsEmptyForUnknownType)
@@ -168,4 +184,320 @@ TEST(EventStore, LogsWhenNewBatchIsCreated)
     store.AddEvent<Pong>(Pong{.y = 1}, Rail::EventOrder::Continue);
 
     EXPECT_EQ(logs.Count(Rail::LogType::Info), 2);
+}
+
+TEST(EventStore, UnhandledQueriesDoNotWarnForEmptyKnownBatch)
+{
+    Rail::EventStore store;
+    store.Events<Ping>();
+
+    LogCapture logs;
+    EXPECT_FALSE(store.HasUnhandled<Ping>());
+    EXPECT_EQ(store.FindUnhandled<Ping>(), nullptr);
+    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 0);
+}
+
+TEST(EventStore, UnhandledQueriesIgnoreStagedEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Defer);
+
+    EXPECT_FALSE(store.HasUnhandled<Ping>());
+    EXPECT_EQ(store.FindUnhandled<Ping>(), nullptr);
+
+    store.CommitEvents();
+    EXPECT_TRUE(store.HasUnhandled<Ping>());
+}
+
+TEST(EventStore, FindUnhandledReturnsFirstUnhandledEvent)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    auto ref = store.FindUnhandled<Ping>();
+    ASSERT_NE(ref, nullptr);
+    EXPECT_EQ(ref->x, 1);
+}
+
+TEST(EventStore, UnhandledQueriesSkipHandledEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    auto& events = store.Events<Ping>();
+    events[0].Handled = true;
+
+    EXPECT_TRUE(store.HasUnhandled<Ping>());
+    auto ref = store.FindUnhandled<Ping>();
+    ASSERT_NE(ref, nullptr);
+    EXPECT_EQ(ref->x, 2);
+
+    events[1].Handled = true;
+    EXPECT_FALSE(store.HasUnhandled<Ping>());
+    EXPECT_EQ(store.FindUnhandled<Ping>(), nullptr);
+}
+
+TEST(EventStore, FindUnhandledRefersToStoredEvent)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    auto ref = store.FindUnhandled<Ping>();
+    ASSERT_NE(ref, nullptr);
+
+    // changes made through the store are visible through the found ref
+    store.Events<Ping>()[0].Event.x = 42;
+    EXPECT_EQ(ref->x, 42);
+    EXPECT_EQ(ref, &store.Events<Ping>()[0].Event);
+}
+
+TEST(EventStore, FindUnhandledDoesNotModifyEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    store.FindUnhandled<Ping>();
+    store.HasUnhandled<Ping>();
+
+    const auto& slot = store.Events<Ping>()[0];
+    EXPECT_EQ(slot.Event.x, 1);
+    EXPECT_FALSE(slot.Handled);
+    EXPECT_FALSE(slot.PendingHandled);
+}
+
+TEST(EventStore, UnhandledQueriesAreScopedPerEventType)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.Events<Pong>();
+    store.CommitEvents();
+
+    EXPECT_TRUE(store.HasUnhandled<Ping>());
+    EXPECT_FALSE(store.HasUnhandled<Pong>());
+    EXPECT_EQ(store.FindUnhandled<Pong>(), nullptr);
+}
+
+TEST(EventStore, DeferredEventsBecomeUnhandledAfterClear)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Defer);
+    store.CommitEvents();
+
+    EXPECT_FALSE(store.HasUnhandled<Ping>());
+
+    store.Clear();
+    auto ref = store.FindUnhandled<Ping>();
+    ASSERT_NE(ref, nullptr);
+    EXPECT_EQ(ref->x, 1);
+}
+
+TEST(EventStore, UnhandledQueriesOnUnknownTypeDoNotCreateBatch)
+{
+    Rail::EventStore store;
+
+    LogCapture logs;
+    EXPECT_FALSE(store.HasUnhandled<Ping>());
+    EXPECT_EQ(store.FindUnhandled<Ping>(), nullptr);
+    EXPECT_EQ(logs.Count(Rail::LogType::Info), 0);
+}
+
+TEST(EventStore, UnhandledQueriesWorkOnConstStore)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 5}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    const Rail::EventStore& constStore = store;
+    EXPECT_TRUE(constStore.HasUnhandled<Ping>());
+    auto ref = constStore.FindUnhandled<Ping>();
+    ASSERT_NE(ref, nullptr);
+    EXPECT_EQ(ref->x, 5);
+}
+
+TEST(EventStore, CountIsZeroForUnknownType)
+{
+    Rail::EventStore store;
+    EXPECT_EQ(store.Count<Ping>(), 0u);
+}
+
+TEST(EventStore, CountOnUnknownTypeDoesNotCreateBatch)
+{
+    Rail::EventStore store;
+
+    LogCapture logs;
+    EXPECT_EQ(store.Count<Ping>(), 0u);
+    EXPECT_EQ(logs.Count(Rail::LogType::Info), 0);
+}
+
+TEST(EventStore, CountWorksOnConstStore)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    const Rail::EventStore& constStore = store;
+    EXPECT_EQ(constStore.Count<Ping>(), 1u);
+}
+
+TEST(EventStore, CountIgnoresStagedEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Continue);
+
+    EXPECT_EQ(store.Count<Ping>(), 0u);
+
+    store.CommitEvents();
+    EXPECT_EQ(store.Count<Ping>(), 2u);
+}
+
+TEST(EventStore, CountExcludesHandledEvents)
+{
+    Rail::EventStore store;
+    for (int i = 0; i < 3; ++i)
+    {
+        store.AddEvent<Ping>(Ping{.x = i}, Rail::EventOrder::Continue);
+    }
+    store.CommitEvents();
+    EXPECT_EQ(store.Count<Ping>(), 3u);
+
+    auto& events = store.Events<Ping>();
+    events[1].Handled = true;
+    EXPECT_EQ(store.Count<Ping>(), 2u);
+
+    events[0].Handled = true;
+    events[2].Handled = true;
+    EXPECT_EQ(store.Count<Ping>(), 0u);
+}
+
+TEST(EventStore, CountIgnoresPendingHandledUntilCommit)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    store.Events<Ping>()[0].PendingHandled = true;
+    EXPECT_EQ(store.Count<Ping>(), 1u);
+
+    store.CommitEvents();
+    EXPECT_EQ(store.Count<Ping>(), 0u);
+}
+
+TEST(EventStore, CountIsScopedPerEventType)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Continue);
+    store.AddEvent<Pong>(Pong{.y = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    EXPECT_EQ(store.Count<Ping>(), 2u);
+    EXPECT_EQ(store.Count<Pong>(), 1u);
+}
+
+TEST(EventStore, CountTracksDeferredEventsAcrossClear)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Defer);
+    store.AddEvent<Ping>(Ping{.x = 3}, Rail::EventOrder::Defer);
+    store.CommitEvents();
+
+    EXPECT_EQ(store.Count<Ping>(), 1u);
+
+    store.Clear();
+    EXPECT_EQ(store.Count<Ping>(), 2u);
+
+    store.Clear();
+    EXPECT_EQ(store.Count<Ping>(), 0u);
+}
+
+TEST(EventStore, CountMatchesHasUnhandled)
+{
+    Rail::EventStore store;
+    EXPECT_EQ(store.Count<Ping>() > 0, store.HasUnhandled<Ping>());
+
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+    EXPECT_EQ(store.Count<Ping>() > 0, store.HasUnhandled<Ping>());
+
+    store.Events<Ping>()[0].Handled = true;
+    EXPECT_EQ(store.Count<Ping>() > 0, store.HasUnhandled<Ping>());
+}
+
+TEST(EventStore, GetFirstIsNullForUnknownTypeAndDoesNotCreateBatch)
+{
+    Rail::EventStore store;
+
+    LogCapture logs;
+    EXPECT_EQ(store.GetFirst<Ping>(), nullptr);
+    EXPECT_EQ(logs.Count(Rail::LogType::Info), 0);
+}
+
+TEST(EventStore, GetFirstIsNullForEmptyBatch)
+{
+    Rail::EventStore store;
+    store.Events<Ping>();
+
+    EXPECT_EQ(store.GetFirst<Ping>(), nullptr);
+}
+
+TEST(EventStore, GetFirstIgnoresStagedEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    EXPECT_EQ(store.GetFirst<Ping>(), nullptr);
+
+    store.CommitEvents();
+    ASSERT_NE(store.GetFirst<Ping>(), nullptr);
+    EXPECT_EQ(store.GetFirst<Ping>()->x, 1);
+}
+
+TEST(EventStore, GetFirstReturnsEarliestEvent)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    const Ping* event = store.GetFirst<Ping>();
+    ASSERT_NE(event, nullptr);
+    EXPECT_EQ(event, &store.Events<Ping>()[0].Event);
+}
+
+TEST(EventStore, GetFirstIncludesHandledEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    for (auto& slot : store.Events<Ping>())
+    {
+        slot.Handled = true;
+    }
+
+    EXPECT_EQ(store.FindUnhandled<Ping>(), nullptr);
+    const Ping* event = store.GetFirst<Ping>();
+    ASSERT_NE(event, nullptr);
+    EXPECT_EQ(event->x, 1);
+}
+
+TEST(EventStore, GetFirstTracksDeferredEventsAcrossClear)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 2}, Rail::EventOrder::Defer);
+    store.CommitEvents();
+    EXPECT_EQ(store.GetFirst<Ping>(), nullptr);
+
+    store.Clear();
+    ASSERT_NE(store.GetFirst<Ping>(), nullptr);
+    EXPECT_EQ(store.GetFirst<Ping>()->x, 2);
 }

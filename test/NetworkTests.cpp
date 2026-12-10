@@ -33,7 +33,7 @@ namespace
 
         void Tick()
         {
-            network.Tick();
+            network.Tick(0.0);
             ++Observed::Tick;
         }
 
@@ -41,7 +41,8 @@ namespace
         Rail::Network network;
     };
 
-    template <char Name> class NamedStation : public Rail::Station
+    template <char Name>
+    class NamedStation : public Rail::Station
     {
     public:
         void OnAttach() override
@@ -49,7 +50,7 @@ namespace
             Observed::Calls.push_back(std::string("attach ") + Name);
         }
 
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             Observed::Calls.push_back(std::string("tick ") + Name);
         }
@@ -71,7 +72,7 @@ namespace
     class DeferringProducer : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             // tag each event with the tick it was produced on
             Produce(Rail::CreateTicket(Ping{.x = Observed::Tick}), Rail::EventOrder::Defer);
@@ -81,7 +82,7 @@ namespace
     class Reader : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             for (const auto& ping : Dispatch<Ping>())
             {
@@ -96,7 +97,7 @@ namespace
     public:
         void OnAttach() override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (auto ping : Dispatch<Ping>())
             {
                 ping.Handle();
             }
@@ -106,7 +107,7 @@ namespace
             throw std::runtime_error("attach failed");
         }
 
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             Observed::Calls.push_back("tick ThrowingAttach");
         }
@@ -128,7 +129,17 @@ TEST_F(NetworkTest, SetLogCallbackReceivesMessages)
     static std::vector<std::string>* s_Messages = nullptr;
     s_Messages = &messages;
 
-    network.SetLogCallback(
+    // the callback captures this test's locals, so it must be removed before they are destroyed
+    // (the fixture's ~Network still logs on teardown); runs even if an ASSERT returns early
+    struct ClearCallbackOnExit
+    {
+        ~ClearCallbackOnExit()
+        {
+            Rail::Internal::SetLogCallback(nullptr);
+        }
+    } clearCallback;
+
+    Rail::SetLogCallback(
         [](Rail::LogType, const char* msg)
         {
             s_Messages->push_back(msg);
@@ -175,10 +186,7 @@ TEST_F(NetworkTest, StationsTickInInsertionOrder)
     Tick();
     Tick();
 
-    EXPECT_EQ(
-        Observed::Calls,
-        (std::vector<std::string>{"tick C", "tick A", "tick B", "tick C", "tick A", "tick B"})
-    );
+    EXPECT_EQ(Observed::Calls, (std::vector<std::string>{"tick C", "tick A", "tick B", "tick C", "tick A", "tick B"}));
 }
 
 TEST_F(NetworkTest, DuplicateStationIsIgnoredWithWarning)
@@ -263,7 +271,7 @@ TEST_F(NetworkTest, InactiveStationsDoNotTick)
             Deactivate();
         }
 
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             Observed::Calls.push_back("tick Toggler");
         }
@@ -329,4 +337,80 @@ TEST_F(NetworkTest, ThrowingConstructorIsNotAdded)
 
     EXPECT_EQ(logs.Count(Rail::LogType::Error), 1);
     EXPECT_EQ(Observed::Calls, (std::vector<std::string>{"attach A"}));
+}
+
+namespace
+{
+    // produces an Exit event on the given tick
+    template <std::uint64_t ExitTick>
+    class ExitRequester : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext tick) override
+        {
+            if (tick.Tick == ExitTick)
+            {
+                Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit{}));
+            }
+        }
+    };
+
+    // handles every Exit event it sees
+    class ExitHandler : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext) override
+        {
+            for (auto exit : Dispatch<Rail::NetworkEvents::Exit>())
+            {
+                exit.Handle();
+            }
+        }
+    };
+}
+
+TEST_F(NetworkTest, ExitEventStopsNetwork)
+{
+    network.CreateRailing(
+        [](Rail::NetworkRailing& railing)
+        {
+            railing.AddStation<ExitRequester<1>>();
+        }
+    );
+
+    Tick();
+    EXPECT_TRUE(network.IsRunning());
+
+    Tick();
+    EXPECT_FALSE(network.IsRunning());
+}
+
+TEST_F(NetworkTest, HandledExitEventStillStopsNetwork)
+{
+    network.CreateRailing(
+        [](Rail::NetworkRailing& railing)
+        {
+            railing.AddStation<ExitRequester<0>>();
+            railing.AddStation<ExitHandler>();
+        }
+    );
+
+    Tick();
+    EXPECT_FALSE(network.IsRunning());
+}
+
+TEST_F(NetworkTest, NetworkKeepsRunningWithoutExitEvent)
+{
+    network.CreateRailing(
+        [](Rail::NetworkRailing& railing)
+        {
+            railing.AddStation<StationA>();
+        }
+    );
+
+    for (int i = 0; i < 3; ++i)
+    {
+        Tick();
+    }
+    EXPECT_TRUE(network.IsRunning());
 }

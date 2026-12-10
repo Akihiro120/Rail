@@ -47,7 +47,7 @@ namespace
     class TickProducer : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             Produce(Rail::CreateTicket(Ping{.x = 10}));
 
@@ -63,7 +63,7 @@ namespace
     class Reader : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             for (const auto& ping : Dispatch<Ping>())
             {
@@ -75,7 +75,7 @@ namespace
     class LaterReader : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             for (const auto& ping : Dispatch<Ping>())
             {
@@ -87,9 +87,9 @@ namespace
     class Doubler : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (auto ping : Dispatch<Ping>())
             {
                 ping.Mutable().x *= 2;
             }
@@ -99,9 +99,9 @@ namespace
     class EvenHandler : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
-            for (const auto& ping : Dispatch<Ping>())
+            for (auto ping : Dispatch<Ping>())
             {
                 if (ping->x % 2 == 0)
                 {
@@ -141,7 +141,7 @@ namespace
     class CountingReader : public Rail::Station
     {
     public:
-        void OnTick() override
+        void OnTick(Rail::TickContext tick) override
         {
             for (const auto& event : Dispatch<CountingEvent>())
             {
@@ -190,7 +190,7 @@ TEST_F(StationTest, EventsProducedOnAttachAreDispatchedOnFirstTick)
             railing.AddStation<Reader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{1, 2, 3}));
 }
@@ -203,7 +203,7 @@ TEST_F(StationTest, DispatchWithNoEventsIsEmpty)
             railing.AddStation<Reader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_TRUE(Observed::Seen.empty());
 }
@@ -218,7 +218,7 @@ TEST_F(StationTest, ProducedEventsAreVisibleToLaterStationsOnly)
             railing.AddStation<LaterReader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_TRUE(Observed::Seen.empty());
     EXPECT_EQ(Observed::SameTickSeen, 0);
@@ -235,7 +235,7 @@ TEST_F(StationTest, MutableChangesAreVisibleToLaterStations)
             railing.AddStation<Reader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{2, 4, 6}));
 }
@@ -250,7 +250,7 @@ TEST_F(StationTest, HandledEventsAreHiddenFromLaterStations)
             railing.AddStation<LaterReader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{1, 2, 3}));
     EXPECT_EQ(Observed::SeenLater, (std::vector<int>{1, 3}));
@@ -265,7 +265,7 @@ TEST_F(StationTest, CreateTicketFromLvalueCopiesOnce)
             railing.AddStation<CountingReader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{5}));
     EXPECT_EQ(CountingEvent::s_Copies, 1);
@@ -280,7 +280,7 @@ TEST_F(StationTest, MovedEventsAreNeverCopied)
             railing.AddStation<CountingReader>();
         }
     );
-    network.Tick();
+    network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{5, 6}));
     EXPECT_EQ(CountingEvent::s_Copies, 0);
