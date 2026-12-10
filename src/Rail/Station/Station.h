@@ -3,6 +3,7 @@
 #include "Rail/Event/EventRef.h"
 #include "Rail/Event/EventStore.h"
 #include "Rail/Event/Ticket.h"
+#include "Rail/Station/TickContext.h"
 #include <concepts>
 #include <memory>
 #include <ranges>
@@ -18,7 +19,8 @@ namespace Rail
         virtual ~Station() = default;
 
         virtual void OnAttach();
-        virtual void OnTick();
+        virtual void OnDetach();
+        virtual void OnTick(TickContext tick);
 
         bool IsActive() const;
         void Deactivate();
@@ -26,14 +28,16 @@ namespace Rail
         void Toggle();
 
     protected:
-        template <Concept::IsEvent T> void Produce(Ticket<T>&& event, EventOrder order = EventOrder::Continue)
+        template <Concept::IsEvent T>
+        void Produce(Ticket<T>&& event, EventOrder order = EventOrder::Continue)
         {
             RAIL_ASSERT(m_EventStore, "Produce called before OnAttach?");
 
             m_EventStore->AddEvent<T>(std::move(event.data), order);
         }
 
-        template <Concept::IsEvent T> std::ranges::view auto Dispatch()
+        template <Concept::IsEvent T>
+        std::ranges::view auto Dispatch()
         {
             RAIL_ASSERT(m_EventStore, "Dispatch called before OnAttach?");
 
@@ -45,11 +49,28 @@ namespace Rail
                        }
                    ) |
                    std::views::transform(
-                       [](EventSlot<T>& e)
+                       [](EventSlot<T>& e) -> EventRef<T>
                        {
                            return EventRef<T>(e);
                        }
                    );
+        }
+
+        template <Concept::IsEvent T>
+        bool HasEvents() const
+        {
+            RAIL_ASSERT(m_EventStore, "HasEvents called before OnAttach?");
+
+            return m_EventStore->HasUnhandled<T>();
+        }
+
+        // returns number of unhandled events
+        template <Concept::IsEvent T>
+        std::size_t Count() const
+        {
+            RAIL_ASSERT(m_EventStore, "Count called before OnAttach?");
+
+            return m_EventStore->Count<T>();
         }
 
     private:

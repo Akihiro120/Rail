@@ -6,7 +6,11 @@ namespace Rail
     {
     }
 
-    void Station::OnTick()
+    void Station::OnDetach()
+    {
+    }
+
+    void Station::OnTick(TickContext /*tick*/)
     {
     }
 
