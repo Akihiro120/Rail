@@ -29,7 +29,22 @@ namespace Rail
     }
 
     // log to the callback supplied above
-    template <typename... Args> static void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
+    template <typename... Args>
+    inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args);
+
+    // sets the process-wide callback that receives every log message
+    inline void SetLogCallback(LogCallback callback)
+    {
+        Internal::SetLogCallback(callback);
+        if (callback)
+        {
+            Log(LogType::Info, "Enabled log callback");
+        }
+    }
+
+    // log to the callback supplied above
+    template <typename... Args>
+    inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
         // check if the log callback is valid, if not then dont do anything
         if (!Internal::s_LogCallback)
@@ -43,7 +58,7 @@ namespace Rail
     }
 }
 
-#define RAIL_ASSERT_LOG_CALLBACK() assert(Rail::s_LogCallback);
+#define RAIL_ASSERT_LOG_CALLBACK() assert(Rail::Internal::s_LogCallback);
 
 #define RAIL_ASSERT(x, ...)                                                                                            \
     do                                                                                                                 \
