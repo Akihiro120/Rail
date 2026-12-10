@@ -3,7 +3,8 @@
 
 namespace Rail
 {
-    template <typename T> class EventRef
+    template <typename T>
+    class EventRef
     {
     public:
         EventRef(EventSlot<T>& slot) : m_Slot(&slot)
@@ -23,13 +24,13 @@ namespace Rail
             return &m_Slot->Event;
         }
 
-        void Handle() const
+        void Handle()
         {
             // m_Slot->Handled = true;
             m_Slot->PendingHandled = true;
         }
 
-        T& Mutable() const
+        T& Mutable()
         {
             return m_Slot->Event;
         }
