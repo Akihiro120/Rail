@@ -153,6 +153,13 @@ namespace Rail
 // Rail::Input<PressedKeyEvent> m_KeyEvents{this};
 // Rail::Output<Rail::NetworkEvents::Exit> m_NetworkEvents{this};
 
-#define RAIL_INPUT(type, name) Rail::Input<type> name{this};
-
-#define RAIL_OUTPUT(type, name) Rail::Output<type> name{this};
+#define RAIL_INPUT(name, ...)                                                                                          \
+    Rail::Input<__VA_ARGS__> name                                                                                      \
+    {                                                                                                                  \
+        this                                                                                                           \
+    }
+#define RAIL_OUTPUT(name, ...)                                                                                         \
+    Rail::Output<__VA_ARGS__> name                                                                                     \
+    {                                                                                                                  \
+        this                                                                                                           \
+    }
