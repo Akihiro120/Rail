@@ -36,6 +36,8 @@ namespace
     class AttachProducer : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<Ping>;
+
         void OnAttach() override
         {
             Produce(Rail::CreateTicket(Ping{.x = 1}));
@@ -47,6 +49,9 @@ namespace
     class TickProducer : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+        using Writes = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             Produce(Rail::CreateTicket(Ping{.x = 10}));
@@ -63,6 +68,8 @@ namespace
     class Reader : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             for (const auto& ping : Dispatch<Ping>())
@@ -75,6 +82,8 @@ namespace
     class LaterReader : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             for (const auto& ping : Dispatch<Ping>())
@@ -87,6 +96,8 @@ namespace
     class Doubler : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             for (auto ping : Dispatch<Ping>())
@@ -99,6 +110,8 @@ namespace
     class EvenHandler : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             for (auto ping : Dispatch<Ping>())
@@ -120,6 +133,8 @@ namespace
     class CopyingProducer : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<CountingEvent>;
+
         void OnAttach() override
         {
             CountingEvent event(5);
@@ -130,6 +145,8 @@ namespace
     class MovingProducer : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<CountingEvent>;
+
         void OnAttach() override
         {
             CountingEvent event(5);
@@ -141,6 +158,8 @@ namespace
     class CountingReader : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<CountingEvent>;
+
         void OnTick(Rail::TickContext tick) override
         {
             for (const auto& event : Dispatch<CountingEvent>())
@@ -155,7 +174,7 @@ namespace
 TEST(Ticket, CreateTicketWrapsEvent)
 {
     Rail::Ticket<Ping> ticket = Rail::CreateTicket(Ping{.x = 42});
-    EXPECT_EQ(ticket.data.x, 42);
+    EXPECT_EQ(ticket.Data.x, 42);
 }
 
 TEST_F(StationTest, StationsAreActiveByDefault)

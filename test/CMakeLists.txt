@@ -4,6 +4,9 @@ set (RAIL_TEST_SOURCES
     NetworkTests.cpp
     TickContextTests.cpp
     AddStationTests.cpp
+    ObserveTests.cpp
+    TicketTests.cpp
+    DeclarationTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})

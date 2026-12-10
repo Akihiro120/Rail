@@ -132,6 +132,8 @@ namespace
     class AttachUsesArgStation : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<Ping>;
+
         explicit AttachUsesArgStation(int value) : m_Value(value)
         {
         }
@@ -149,6 +151,8 @@ namespace
     class PingReader : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext) override
         {
             for (const auto& ping : Dispatch<Ping>())

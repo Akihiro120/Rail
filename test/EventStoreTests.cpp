@@ -2,6 +2,7 @@
 #include "Rail/Event/EventStore.h"
 #include "TestHelpers.h"
 #include <gtest/gtest.h>
+#include <span>
 #include <type_traits>
 
 using namespace RailTest;
@@ -500,4 +501,72 @@ TEST(EventStore, GetFirstTracksDeferredEventsAcrossClear)
     store.Clear();
     ASSERT_NE(store.GetFirst<Ping>(), nullptr);
     EXPECT_EQ(store.GetFirst<Ping>()->x, 2);
+}
+
+static_assert(std::is_same_v<decltype(std::declval<const Rail::EventStore&>().ViewEvents<Ping>()), std::span<const Rail::EventSlot<Ping>>>,
+              "ViewEvents must be a read-only view");
+
+TEST(EventStore, ViewEventsIsEmptyForUnknownTypeAndDoesNotCreateBatch)
+{
+    Rail::EventStore store;
+
+    LogCapture logs;
+    EXPECT_TRUE(store.ViewEvents<Ping>().empty());
+    EXPECT_EQ(logs.Count(Rail::LogType::Info), 0);
+}
+
+TEST(EventStore, ViewEventsIgnoresStagedEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    EXPECT_TRUE(store.ViewEvents<Ping>().empty());
+
+    store.CommitEvents();
+    ASSERT_EQ(store.ViewEvents<Ping>().size(), 1u);
+    EXPECT_EQ(store.ViewEvents<Ping>()[0].Event.x, 1);
+}
+
+TEST(EventStore, ViewEventsIncludesHandledEventsInOrder)
+{
+    Rail::EventStore store;
+    for (int i = 1; i <= 3; ++i)
+    {
+        store.AddEvent<Ping>(Ping{.x = i}, Rail::EventOrder::Continue);
+    }
+    store.CommitEvents();
+    store.Events<Ping>()[1].Handled = true;
+
+    auto view = store.ViewEvents<Ping>();
+    ASSERT_EQ(view.size(), 3u);
+    EXPECT_EQ(view[0].Event.x, 1);
+    EXPECT_EQ(view[1].Event.x, 2);
+    EXPECT_TRUE(view[1].Handled);
+    EXPECT_EQ(view[2].Event.x, 3);
+}
+
+TEST(EventStore, ViewEventsRefersToStoredEvents)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    EXPECT_EQ(store.ViewEvents<Ping>().data(), store.Events<Ping>().data());
+}
+
+TEST(EventStore, ViewEventsDoesNotStageBatch)
+{
+    Rail::EventStore store;
+    store.AddEvent<Ping>(Ping{.x = 1}, Rail::EventOrder::Continue);
+    store.CommitEvents();
+
+    // Events() stages the batch; commit once so it is no longer staged
+    auto& slot = store.Events<Ping>()[0];
+    store.CommitEvents();
+    slot.PendingHandled = true;
+
+    // viewing must not stage the batch, so this commit leaves the handle pending
+    store.ViewEvents<Ping>();
+    store.CommitEvents();
+    EXPECT_FALSE(slot.Handled);
+    EXPECT_TRUE(slot.PendingHandled);
 }

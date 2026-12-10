@@ -63,6 +63,8 @@ namespace
     class Producer : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<Ping>;
+
         void OnAttach() override
         {
             Produce(Rail::CreateTicket(Ping{.x = 1}));
@@ -72,6 +74,8 @@ namespace
     class DeferringProducer : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             // tag each event with the tick it was produced on
@@ -82,6 +86,8 @@ namespace
     class Reader : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+
         void OnTick(Rail::TickContext tick) override
         {
             for (const auto& ping : Dispatch<Ping>())
@@ -95,6 +101,9 @@ namespace
     class ThrowingAttach : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Ping>;
+        using Writes = Rail::DepsList<Ping>;
+
         void OnAttach() override
         {
             for (auto ping : Dispatch<Ping>())
@@ -346,6 +355,8 @@ namespace
     class ExitRequester : public Rail::Station
     {
     public:
+        using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
+
         void OnTick(Rail::TickContext tick) override
         {
             if (tick.Tick == ExitTick)
@@ -359,6 +370,8 @@ namespace
     class ExitHandler : public Rail::Station
     {
     public:
+        using Reads = Rail::DepsList<Rail::NetworkEvents::Exit>;
+
         void OnTick(Rail::TickContext) override
         {
             for (auto exit : Dispatch<Rail::NetworkEvents::Exit>())
