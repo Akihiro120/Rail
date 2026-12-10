@@ -9,8 +9,7 @@
 namespace Rail
 {
     // typed ports
-    template <Concept::IsEvent T>
-    class Input
+    template <Concept::IsEvent T> class Input
     {
     public:
         Input(Station* station) : p_Station(station)
@@ -106,8 +105,7 @@ namespace Rail
         Station* p_Station = nullptr;
     };
 
-    template <Concept::IsEvent T>
-    class Output
+    template <Concept::IsEvent T> class Output
     {
     public:
         Output(Station* station) : p_Station(station)
@@ -148,4 +146,13 @@ namespace Rail
     private:
         Station* p_Station = nullptr;
     };
+
+    // macros
 }
+
+// Rail::Input<PressedKeyEvent> m_KeyEvents{this};
+// Rail::Output<Rail::NetworkEvents::Exit> m_NetworkEvents{this};
+
+#define RAIL_INPUT(type, name) Rail::Input<type> name{this};
+
+#define RAIL_OUTPUT(type, name) Rail::Output<type> name{this};

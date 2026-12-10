@@ -68,8 +68,8 @@ public:
     // using Reads = Rail::DepsList<PressedKeyEvent>;
     // using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
 
-    Rail::Input<PressedKeyEvent> m_KeyEvents{this};
-    Rail::Output<Rail::NetworkEvents::Exit> m_NetworkEvents{this};
+    RAIL_INPUT(PressedKeyEvent, m_KeyEvents);
+    RAIL_OUTPUT(Rail::NetworkEvents::Exit, m_NetworkEvents);
 
     virtual void OnTick(Rail::TickContext tick) override
     {
