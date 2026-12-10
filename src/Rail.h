@@ -11,6 +11,7 @@
 
 #include "Rail/Station/Station.h"  // IWYU pragma: export
 #include "Rail/Station/TypeList.h" // IWYU pragma: export
+#include "Rail/Station/TypePool.h" // IWYU pragma: export
 
 #include "Rail/Network/Network.h"        // IWYU pragma: export
 #include "Rail/Network/NetworkEvents.h"  // IWYU pragma: export

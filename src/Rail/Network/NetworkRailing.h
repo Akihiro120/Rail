@@ -35,17 +35,17 @@ namespace Rail
                     std::unique_ptr<Station> station = std::make_unique<T>(std::forward<Args>(args)...);
 
                     // check for declared dependencies
-                    if constexpr (DeclaresReads<T>)
-                    {
-                        station->m_Reads = ToDeclaredList(typename T::Reads());
-                        station->m_DeclaresReads = true;
-                    }
-
-                    if constexpr (DeclaresWrites<T>)
-                    {
-                        station->m_Writes = ToDeclaredList(typename T::Writes());
-                        station->m_DeclaresWrites = true;
-                    }
+                    // if constexpr (DeclaresReads<T>)
+                    // {
+                    //     station->m_Reads = ToDeclaredList(typename T::Reads());
+                    //     station->m_DeclaresReads = true;
+                    // }
+                    //
+                    // if constexpr (DeclaresWrites<T>)
+                    // {
+                    //     station->m_Writes = ToDeclaredList(typename T::Writes());
+                    //     station->m_DeclaresWrites = true;
+                    // }
 
                     // run OnAttach for newly added stations
                     station->m_EventStore = m_EventStore;
