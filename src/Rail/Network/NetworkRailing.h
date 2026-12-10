@@ -2,6 +2,8 @@
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/EventStore.h"
 #include "Rail/Station/Station.h"
+#include "Rail/Station/TypeList.h"
+#include <algorithm>
 #include <concepts>
 #include <exception>
 #include <memory>
@@ -32,10 +34,24 @@ namespace Rail
                 {
                     std::unique_ptr<Station> station = std::make_unique<T>(std::forward<Args>(args)...);
 
+                    // check for declared dependencies
+                    if constexpr (DeclaresReads<T>)
+                    {
+                        station->m_Reads = ToDeclaredList(typename T::Reads());
+                        station->m_DeclaresReads = true;
+                    }
+
+                    if constexpr (DeclaresWrites<T>)
+                    {
+                        station->m_Writes = ToDeclaredList(typename T::Writes());
+                        station->m_DeclaresWrites = true;
+                    }
+
                     // run OnAttach for newly added stations
                     station->m_EventStore = m_EventStore;
                     station->m_Name = Detail::TypeName<T>();
                     station->OnAttach();
+
                     m_EventStore->CommitEvents();
 
                     // add station to railing
@@ -57,6 +73,40 @@ namespace Rail
         }
 
     private:
+        void Validate() const
+        {
+            for (int i = 0; i < m_Stations.size(); i++)
+            {
+                // check if there are any reads that exist that dont have a write.
+                // check if the stations before it have declared the write the read is waiting for
+
+                auto& station = *m_Stations[i];
+                auto previousStations = std::span(m_Stations).first(i);
+
+                // check its reads
+                for (DeclaredType& read : station.m_Reads)
+                {
+                    bool writtenBefore = std::ranges::any_of(
+                        previousStations,
+                        [&](const std::unique_ptr<Station>& prevStation)
+                        {
+                            return prevStation->m_DeclaresWrites &&
+                                   std::ranges::contains(
+                                       prevStation->m_Writes, read.TypeIndex, &DeclaredType::TypeIndex
+                                   );
+                        }
+                    );
+
+                    if (!writtenBefore)
+                    {
+                        RAIL_VALIDATION(
+                            "{0} reads {1}, but no station before it writes {1}", station.m_Name, read.EventName
+                        );
+                    }
+                }
+            }
+        }
+
         std::vector<std::unique_ptr<Station>> m_Stations;
         std::set<std::type_index> m_ExistingStations;
         std::shared_ptr<EventStore> m_EventStore;

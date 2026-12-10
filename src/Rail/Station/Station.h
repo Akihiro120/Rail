@@ -1,12 +1,16 @@
 #pragma once
+#include "Rail/Details/TypeName.h"
 #include "Rail/Event/Event.h"
 #include "Rail/Event/EventRef.h"
 #include "Rail/Event/EventStore.h"
 #include "Rail/Event/Ticket.h"
 #include "Rail/Station/TickContext.h"
+#include "Rail/Station/TypeList.h"
+#include <algorithm>
 #include <concepts>
 #include <memory>
 #include <ranges>
+#include <vector>
 
 namespace Rail
 {
@@ -34,10 +38,16 @@ namespace Rail
         void Produce(Ticket<T>&& event, EventOrder order = EventOrder::Continue)
         {
             RAIL_ASSERT(m_EventStore, "Produce called before OnAttach?");
+            RAIL_ASSERT(
+                m_DeclaresWrites && std::ranges::contains(m_Writes, typeid(T), &DeclaredType::TypeIndex),
+                "{} produces {} without declaring it in Writes",
+                m_Name,
+                Detail::TypeName<T>()
+            );
 
             event.Sender = m_Name;
             event.Tick = m_EventStore->GetTick();
-            m_EventStore->AddEvent<T>(std::move(event.data), order);
+            m_EventStore->AddEvent<T>(std::move(event.Data), order);
         }
 
         // mutable view of events
@@ -45,6 +55,12 @@ namespace Rail
         std::ranges::view auto Dispatch()
         {
             RAIL_ASSERT(m_EventStore, "Dispatch called before OnAttach?");
+            RAIL_ASSERT(
+                m_DeclaresReads && std::ranges::contains(m_Reads, typeid(T), &DeclaredType::TypeIndex),
+                "{} dispatched {} without declaring it in Reads",
+                m_Name,
+                Detail::TypeName<T>()
+            );
 
             return m_EventStore->Events<T>() |
                    std::views::filter(
@@ -66,6 +82,12 @@ namespace Rail
         std::ranges::view auto Observe() const
         {
             RAIL_ASSERT(m_EventStore, "Observe called before OnAttach?");
+            RAIL_ASSERT(
+                m_DeclaresReads && std::ranges::contains(m_Reads, typeid(T), &DeclaredType::TypeIndex),
+                "{} observes {} without declaring it in Reads",
+                m_Name,
+                Detail::TypeName<T>()
+            );
 
             return m_EventStore->ViewEvents<T>() |
                    std::views::filter(
@@ -104,6 +126,11 @@ namespace Rail
         std::string_view m_Name;
         bool m_Active = true;
         std::shared_ptr<EventStore> m_EventStore;
+
+        bool m_DeclaresReads = false;
+        bool m_DeclaresWrites = false;
+        std::vector<DeclaredType> m_Reads;
+        std::vector<DeclaredType> m_Writes;
     };
 
     namespace Concept

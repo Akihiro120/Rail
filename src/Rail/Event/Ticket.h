@@ -1,6 +1,7 @@
 #pragma once
 #include "Event.h"
 #include <concepts>
+#include <cstdint>
 #include <string_view>
 #include <utility>
 

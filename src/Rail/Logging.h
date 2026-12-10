@@ -60,6 +60,12 @@ namespace Rail
 
 #define RAIL_ASSERT_LOG_CALLBACK() assert(Rail::Internal::s_LogCallback);
 
+#ifdef NDEBUG
+#define RAIL_ASSERT(x, ...)                                                                                            \
+    do                                                                                                                 \
+    {                                                                                                                  \
+    } while (0)
+#else
 #define RAIL_ASSERT(x, ...)                                                                                            \
     do                                                                                                                 \
     {                                                                                                                  \
@@ -69,6 +75,7 @@ namespace Rail
             std::exit(EXIT_FAILURE);                                                                                   \
         }                                                                                                              \
     } while (0)
+#endif
 
 #define RAIL_LOG(...) ::Rail::Log(::Rail::LogType::Log, __VA_ARGS__)
 #define RAIL_INFO(...) ::Rail::Log(::Rail::LogType::Info, __VA_ARGS__)
