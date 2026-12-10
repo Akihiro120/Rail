@@ -47,4 +47,14 @@ namespace Rail
 
         m_StagedBatches.clear();
     }
+
+    void EventStore::SetTick(std::uint64_t tick)
+    {
+        m_CurrentTick = tick;
+    }
+
+    std::uint64_t EventStore::GetTick()
+    {
+        return m_CurrentTick;
+    }
 }

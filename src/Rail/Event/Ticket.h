@@ -1,22 +1,39 @@
 #pragma once
 #include "Event.h"
 #include <concepts>
+#include <string_view>
 #include <utility>
 
 namespace Rail
 {
+    enum class TicketPriority
+    {
+        Low,
+        Standard,
+        Express
+    };
+
     // this will act as a payload when used in Produce<T>() @ Station.
     // users can choose to copy data into it, or move data into it
     // NOTE: this can be used as an payload for the event, and metadata
-    template <typename T> struct Ticket
+    template <typename T>
+    struct Ticket
     {
-        T data;
+
+        T Data;
+
+        // meta data
+        std::string_view Sender;
+        std::uint64_t Tick = 0;
+        TicketPriority Priority = TicketPriority::Standard;
     };
 
-    template <std::derived_from<Event> E> Ticket<E> CreateTicket(E event)
+    template <std::derived_from<Event> E>
+    Ticket<E> CreateTicket(E event, TicketPriority priority = TicketPriority::Standard)
     {
         return Ticket<E>{
-            .data = std::move(event),
+            .Data = std::move(event),
+            .Priority = priority,
         };
     }
 }

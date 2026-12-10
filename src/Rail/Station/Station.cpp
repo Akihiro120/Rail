@@ -33,4 +33,9 @@ namespace Rail
     {
         m_Active = !m_Active;
     }
+
+    std::string_view Station::GetName() const
+    {
+        return m_Name;
+    }
 }

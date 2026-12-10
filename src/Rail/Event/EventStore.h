@@ -4,6 +4,7 @@
 #include "Rail/Logging.h"
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
@@ -57,6 +58,19 @@ namespace Rail
             m_StagedBatches.insert(std::type_index(typeid(T)));
 
             return batch.m_CurrentEvents;
+        }
+
+        // read-only view of the current events; empty if the batch doesnt exist
+        template <Concept::IsEvent T>
+        std::span<const EventSlot<T>> ViewEvents() const
+        {
+            EventBatch<T>* batch = FindBatch<T>();
+            if (!batch)
+            {
+                return {};
+            }
+
+            return batch->m_CurrentEvents;
         }
 
         // read-only queries over the current (committed) events; these never create a batch
@@ -126,6 +140,9 @@ namespace Rail
         void ClearStaged();
         void CommitEvents();
 
+        void SetTick(std::uint64_t tick);
+        std::uint64_t GetTick();
+
     private:
         template <typename T>
         EventBatch<T>& GetOrCreateBatch()
@@ -155,5 +172,7 @@ namespace Rail
 
         std::unordered_map<std::type_index, std::unique_ptr<IEventBatch>> m_EventBatch;
         std::unordered_set<std::type_index> m_StagedBatches;
+
+        std::uint64_t m_CurrentTick = 0;
     };
 }

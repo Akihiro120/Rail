@@ -1,4 +1,5 @@
 #pragma once
+#include "Rail/Details/TypeName.h"
 #include "Rail/Event/EventStore.h"
 #include "Rail/Station/Station.h"
 #include <concepts>
@@ -33,6 +34,7 @@ namespace Rail
 
                     // run OnAttach for newly added stations
                     station->m_EventStore = m_EventStore;
+                    station->m_Name = Detail::TypeName<T>();
                     station->OnAttach();
                     m_EventStore->CommitEvents();
 

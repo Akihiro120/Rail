@@ -27,15 +27,20 @@ namespace Rail
         void Activate();
         void Toggle();
 
+        std::string_view GetName() const;
+
     protected:
         template <Concept::IsEvent T>
         void Produce(Ticket<T>&& event, EventOrder order = EventOrder::Continue)
         {
             RAIL_ASSERT(m_EventStore, "Produce called before OnAttach?");
 
+            event.Sender = m_Name;
+            event.Tick = m_EventStore->GetTick();
             m_EventStore->AddEvent<T>(std::move(event.data), order);
         }
 
+        // mutable view of events
         template <Concept::IsEvent T>
         std::ranges::view auto Dispatch()
         {
@@ -52,6 +57,28 @@ namespace Rail
                        [](EventSlot<T>& e) -> EventRef<T>
                        {
                            return EventRef<T>(e);
+                       }
+                   );
+        }
+
+        // immutable view of events
+        template <Concept::IsEvent T>
+        std::ranges::view auto Observe() const
+        {
+            RAIL_ASSERT(m_EventStore, "Observe called before OnAttach?");
+
+            return m_EventStore->ViewEvents<T>() |
+                   std::views::filter(
+                       [](const EventSlot<T>& e)
+                       {
+                           return !e.Handled;
+                       }
+                   ) |
+                   // we return const T* instead of EventRef, is because theres no point
+                   std::views::transform(
+                       [](const EventSlot<T>& e) -> const T*
+                       {
+                           return &e.Event;
                        }
                    );
         }
@@ -74,6 +101,7 @@ namespace Rail
         }
 
     private:
+        std::string_view m_Name;
         bool m_Active = true;
         std::shared_ptr<EventStore> m_EventStore;
     };

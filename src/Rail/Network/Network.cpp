@@ -51,6 +51,7 @@ namespace Rail
         // clear
         m_Railing.m_EventStore->Clear();
         m_NetworkTick++;
+        m_Railing.m_EventStore->SetTick(m_NetworkTick);
     }
 
     void Network::TickNetwork()
