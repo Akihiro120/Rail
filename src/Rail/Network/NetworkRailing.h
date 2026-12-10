@@ -5,6 +5,7 @@
 #include "Rail/Station/TypeList.h"
 #include <algorithm>
 #include <concepts>
+#include <cstdlib>
 #include <exception>
 #include <memory>
 #include <set>
@@ -107,8 +108,66 @@ namespace Rail
             }
         }
 
+        void ConstructGraph()
+        {
+            m_Dependencies.clear();
+            m_Stages.clear();
+
+            // create a node per station
+            m_Dependencies.resize(m_Stations.size());
+
+            // for each station, find out which stations it must wait on for its Read events
+            for (int i = 0; i < m_Stations.size(); i++)
+            {
+                // get stations before it
+                auto prevStations = std::span(m_Stations).first(i);
+
+                // check its reads
+                for (auto& read : m_Stations[i]->m_Reads)
+                {
+                    for (int j = 0; j < prevStations.size(); j++)
+                    {
+                        auto& prev = prevStations[i];
+                        bool writtenBefore =
+                            prev->m_DeclaresWrites &&
+                            std::ranges::contains(prev->m_Writes, read.TypeIndex, &DeclaredType::TypeIndex);
+
+                        // j writes something i reads
+                        if (!writtenBefore)
+                        {
+                            m_Dependencies[i].push_back(j);
+                        }
+                    }
+                }
+
+                // check its writes
+                for (auto& writes : m_Stations[i]->m_Writes)
+                {
+                    for (int j = 0; j < prevStations.size(); j++)
+                    {
+                        auto& prev = prevStations[j];
+                        bool writtenBefore =
+                            prev->m_DeclaresWrites &&
+                            std::ranges::contains(prev->m_Writes, writes.TypeIndex, &DeclaredType::TypeIndex);
+
+                        // j and i write the same thing
+                        if (!writtenBefore)
+                        {
+                            m_Dependencies[i].push_back(j);
+                        }
+                    }
+                }
+            }
+
+            RAIL_LOG("{}", m_Dependencies);
+        }
+
         std::vector<std::unique_ptr<Station>> m_Stations;
         std::set<std::type_index> m_ExistingStations;
         std::shared_ptr<EventStore> m_EventStore;
+
+        // parallel stuff ig
+        std::vector<std::vector<std::size_t>> m_Dependencies;
+        std::vector<std::vector<std::size_t>> m_Stages;
     };
 }

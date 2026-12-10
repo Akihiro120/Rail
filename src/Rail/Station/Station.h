@@ -11,10 +11,9 @@ namespace Rail
 {
     class Station
     {
-        template <Concept::IsEvent T>
-        friend class Input;
-        template <Concept::IsEvent T>
-        friend class Output;
+        template <Concept::IsEvent T> friend class Input;
+        template <Concept::IsEvent T> friend class Output;
+        template <Concept::IsEvent T> friend class InOut;
 
         friend class NetworkRailing;
 

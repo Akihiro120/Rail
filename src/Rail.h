@@ -9,9 +9,12 @@
 #include "Rail/Event/EventStore.h" // IWYU pragma: export
 #include "Rail/Event/Ticket.h"     // IWYU pragma: export
 
-#include "Rail/Station/Station.h"  // IWYU pragma: export
-#include "Rail/Station/TypeList.h" // IWYU pragma: export
-#include "Rail/Station/TypePool.h" // IWYU pragma: export
+#include "Rail/Station/Station.h"          // IWYU pragma: export
+#include "Rail/Station/TypeList.h"         // IWYU pragma: export
+#include "Rail/Station/TypePool.h"         // IWYU pragma: export
+#include "Rail/Station/TypePools/InOut.h"  // IWYU pragma: export
+#include "Rail/Station/TypePools/Input.h"  // IWYU pragma: export
+#include "Rail/Station/TypePools/Output.h" // IWYU pragma: export
 
 #include "Rail/Network/Network.h"        // IWYU pragma: export
 #include "Rail/Network/NetworkEvents.h"  // IWYU pragma: export

@@ -70,6 +70,9 @@ namespace Rail
 
         RAIL_INFO("Validating network railing");
         m_Railing.Validate();
+
+        RAIL_INFO("Constructing graph");
+        m_Railing.ConstructGraph();
     }
 
     bool Network::IsRunning() const
