@@ -9,6 +9,8 @@ struct Ping : public Rail::Event
 class Producer : public Rail::Station
 {
 public:
+    using Writes = Rail::DepsList<Ping>;
+
     virtual void OnAttach() override
     {
         Ping ping = {
@@ -35,6 +37,8 @@ public:
 class Doubler : public Rail::Station
 {
 public:
+    using Reads = Rail::DepsList<Ping>;
+
     virtual void OnTick(Rail::TickContext tick) override
     {
         for (auto ping : Dispatch<Ping>())
@@ -48,6 +52,8 @@ public:
 class Reader : public Rail::Station
 {
 public:
+    using Reads = Rail::DepsList<Ping>;
+
     virtual void OnTick(Rail::TickContext tick) override
     {
         for (auto ping : Dispatch<Ping>())
@@ -61,6 +67,8 @@ public:
 class Validator : public Rail::Station
 {
 public:
+    using Reads = Rail::DepsList<Ping>;
+
     virtual void OnTick(Rail::TickContext tick) override
     {
         for (const auto& ping : Dispatch<Ping>())

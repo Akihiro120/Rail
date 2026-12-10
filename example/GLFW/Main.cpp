@@ -11,6 +11,8 @@ struct PressedKeyEvent : public Rail::Event
 class GLFWStation : public Rail::Station
 {
 public:
+    using Writes = Rail::DepsList<PressedKeyEvent>;
+
     GLFWStation(int width, int height)
     {
         glfwInit();
@@ -62,6 +64,9 @@ private:
 class KeyReaderStation : public Rail::Station
 {
 public:
+    using Reads = Rail::DepsList<PressedKeyEvent>;
+    using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
+
     virtual void OnTick(Rail::TickContext tick) override
     {
         // listen for key pressed event
