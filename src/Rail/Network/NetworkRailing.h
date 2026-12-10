@@ -1,6 +1,6 @@
 #pragma once
-#include "Rail/Station/Station.h"
 #include "Rail/Event/EventStore.h"
+#include "Rail/Station/Station.h"
 #include <exception>
 #include <memory>
 #include <set>
@@ -19,14 +19,15 @@ namespace Rail
 
         ~NetworkRailing() = default;
 
-        template <Concept::IsStation T> void AddStation()
+        template <Concept::IsStation T, typename... Args>
+        void AddStation(Args&&... args)
         {
             // ensure the station made is a newly added one
             if (!m_ExistingStations.contains(std::type_index(typeid(T))))
             {
                 try
                 {
-                    std::unique_ptr<Station> station = std::make_unique<T>();
+                    std::unique_ptr<Station> station = std::make_unique<T>(std::forward<Args>(args)...);
 
                     // run OnAttach for newly added stations
                     station->m_EventStore = m_EventStore;
