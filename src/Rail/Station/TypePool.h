@@ -25,6 +25,13 @@ namespace Rail
             );
         }
 
+        // a port belongs to exactly one station, which is never copied or moved
+        Input(const Input&) = delete;
+        Input& operator=(const Input&) = delete;
+
+        Input(Input&&) = delete;
+        Input& operator=(Input&&) = delete;
+
         // mutable view of events
         std::ranges::view auto Dispatch()
         {
@@ -113,7 +120,14 @@ namespace Rail
                     .TypeIndex = typeid(T),
                 }
             );
-        };
+        }
+
+        // a port belongs to exactly one station, which is never copied or moved
+        Output(const Output&) = delete;
+        Output& operator=(const Output&) = delete;
+
+        Output(Output&&) = delete;
+        Output& operator=(Output&&) = delete;
 
         void Produce(Ticket<T>&& event, EventOrder order = EventOrder::Continue)
         {

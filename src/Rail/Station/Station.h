@@ -22,6 +22,8 @@ namespace Rail
         Station() = default;
         virtual ~Station() = default;
 
+        // stations live behind a unique_ptr, so their address never changes.
+        // ports hold a pointer to their station, so it must not be copied or moved
         Station(const Station&) = delete;
         Station& operator=(const Station&) = delete;
 
