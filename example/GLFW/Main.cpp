@@ -1,5 +1,4 @@
 #include <GLFW/glfw3.h>
-#include <cstdlib>
 #include <print>
 
 #include <Rail.h>
@@ -12,13 +11,13 @@ struct PressedKeyEvent : public Rail::Event
 class GLFWStation : public Rail::Station
 {
 public:
-    GLFWStation()
+    GLFWStation(int width, int height)
     {
         glfwInit();
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         glfwWindowHint(GLFW_RESIZABLE, false);
 
-        m_Window = glfwCreateWindow(1280, 720, "GLFW Example", nullptr, nullptr);
+        m_Window = glfwCreateWindow(width, height, "GLFW Example", nullptr, nullptr);
         RAIL_ASSERT(m_Window, "Failed to create GLFW window");
 
         glfwSetWindowUserPointer(m_Window, this);
@@ -44,12 +43,14 @@ public:
         );
     }
 
-    ~GLFWStation()
+    virtual void OnDetach() override
     {
+        RAIL_LOG("Destroying GLFW");
+        glfwDestroyWindow(m_Window);
         glfwTerminate();
     }
 
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
         glfwPollEvents();
     }
@@ -61,15 +62,23 @@ private:
 class KeyReaderStation : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
         // listen for key pressed event
-        for (const auto& key : Dispatch<PressedKeyEvent>())
+        for (Rail::EventRef<PressedKeyEvent> key : Dispatch<PressedKeyEvent>())
         {
             if (key->Key == GLFW_KEY_SPACE)
             {
                 RAIL_LOG("Space has been pressed");
             }
+
+            if (key->Key == GLFW_KEY_ESCAPE)
+            {
+                RAIL_LOG("Escape has been pressed, exiting!");
+                Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit()));
+            }
+
+            key.Handle();
         }
     }
 };
@@ -77,7 +86,7 @@ public:
 int main()
 {
     Rail::Network network;
-    network.SetLogCallback(
+    Rail::SetLogCallback(
         [](Rail::LogType, const char* msg)
         {
             std::print("[LOG]: {}\n", msg);
@@ -87,13 +96,16 @@ int main()
     network.CreateRailing(
         [](Rail::NetworkRailing& rail)
         {
-            rail.AddStation<GLFWStation>();
+            rail.AddStation<GLFWStation>(1920, 1080);
             rail.AddStation<KeyReaderStation>();
         }
     );
 
+    double lastTime = glfwGetTime();
     while (network.IsRunning())
     {
-        network.Tick();
+        double now = glfwGetTime();
+        network.Tick(now - lastTime);
+        lastTime = now;
     }
 }

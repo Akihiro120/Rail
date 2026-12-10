@@ -35,9 +35,9 @@ public:
 class Doubler : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
-        for (const auto& ping : Dispatch<Ping>())
+        for (auto ping : Dispatch<Ping>())
         {
             RAIL_LOG("Before: {}", ping->x);
             ping.Mutable().x *= 2;
@@ -48,9 +48,9 @@ public:
 class Reader : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
-        for (const auto& ping : Dispatch<Ping>())
+        for (auto ping : Dispatch<Ping>())
         {
             RAIL_LOG("After: {}", ping->x);
             ping.Handle();
@@ -61,7 +61,7 @@ public:
 class Validator : public Rail::Station
 {
 public:
-    virtual void OnTick() override
+    virtual void OnTick(Rail::TickContext tick) override
     {
         for (const auto& ping : Dispatch<Ping>())
         {
@@ -73,7 +73,7 @@ public:
 int main()
 {
     Rail::Network network;
-    network.SetLogCallback(
+    Rail::SetLogCallback(
         [](Rail::LogType, const char* msg)
         {
             std::print("{}\n", msg);
@@ -90,5 +90,5 @@ int main()
         }
     );
 
-    network.Tick();
+    network.Tick(0.0);
 }
