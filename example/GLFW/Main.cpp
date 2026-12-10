@@ -11,7 +11,8 @@ struct PressedKeyEvent : public Rail::Event
 class GLFWStation : public Rail::Station
 {
 public:
-    using Writes = Rail::DepsList<PressedKeyEvent>;
+    // using Writes = Rail::DepsList<PressedKeyEvent>;
+    Rail::Output<PressedKeyEvent> m_KeyEvents{this};
 
     GLFWStation(int width, int height)
     {
@@ -32,7 +33,7 @@ public:
                 {
                     if (action == GLFW_PRESS)
                     {
-                        station->Produce(
+                        station->m_KeyEvents.Produce(
                             Rail::CreateTicket(
                                 PressedKeyEvent{
                                     .Key = key,
@@ -64,13 +65,16 @@ private:
 class KeyReaderStation : public Rail::Station
 {
 public:
-    using Reads = Rail::DepsList<PressedKeyEvent>;
-    using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
+    // using Reads = Rail::DepsList<PressedKeyEvent>;
+    // using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
+
+    Rail::Input<PressedKeyEvent> m_KeyEvents{this};
+    Rail::Output<Rail::NetworkEvents::Exit> m_NetworkEvents{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
         // listen for key pressed event
-        for (Rail::EventRef<PressedKeyEvent> key : Dispatch<PressedKeyEvent>())
+        for (Rail::EventRef<PressedKeyEvent> key : m_KeyEvents.Dispatch())
         {
             if (key->Key == GLFW_KEY_SPACE)
             {
@@ -80,7 +84,7 @@ public:
             if (key->Key == GLFW_KEY_ESCAPE)
             {
                 RAIL_LOG("Escape has been pressed, exiting!");
-                Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit()));
+                m_NetworkEvents.Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit()));
             }
 
             key.Handle();

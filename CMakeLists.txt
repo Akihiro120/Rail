@@ -12,6 +12,7 @@ set (RAIL_SOURCES
     src/Rail/Network/Network.cpp
     src/Rail/Station/Station.cpp
     src/Rail/Event/EventStore.cpp
+    # src/Rail/Station/TypeList.cpp
 )
 
 add_library(${PROJECT_NAME} STATIC ${RAIL_SOURCES})
