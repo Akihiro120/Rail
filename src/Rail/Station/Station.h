@@ -22,6 +22,12 @@ namespace Rail
         Station() = default;
         virtual ~Station() = default;
 
+        Station(const Station&) = delete;
+        Station& operator=(const Station&) = delete;
+
+        Station(Station&&) = delete;
+        Station& operator=(Station&&) = delete;
+
         virtual void OnAttach();
         virtual void OnDetach();
         virtual void OnTick(TickContext tick);
