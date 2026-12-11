@@ -290,7 +290,8 @@ namespace
             }
         }
 
-        // the default worker count is half the hardware threads, which can be a single worker on small machines
+        // the default thread count is half the hardware threads, which is a single thread on small machines.
+        // the count includes the thread that calls Tick
         bool UseWorkers(std::size_t workers)
         {
             if (std::thread::hardware_concurrency() < workers)
