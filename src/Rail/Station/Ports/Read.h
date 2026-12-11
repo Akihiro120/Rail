@@ -8,10 +8,10 @@
 
 namespace Rail
 {
-    template <Concept::IsEvent T> class Input : public PortBase
+    template <Concept::IsEvent T> class Read : public PortBase
     {
     public:
-        Input(Station* station) : PortBase(PortAccess::Read, typeid(T), Detail::TypeName<T>()), p_Station(station)
+        Read(Station* station) : PortBase(PortAccess::Read, typeid(T), Detail::TypeName<T>()), p_Station(station)
         {
             station->m_Ports.push_back(this);
         }
@@ -28,12 +28,12 @@ namespace Rail
         {
             RAIL_ASSERT(p_Station->m_EventStore, "Observe called before OnAttach?");
 
-            return std::as_const(*m_Batch)->Unhandled() | std::views::transform(
-                                                              [](const EventSlot<T>& e) -> const T&
-                                                              {
-                                                                  return e.Event;
-                                                              }
-                                                          );
+            return std::as_const(m_Batch)->Unhandled() | std::views::transform(
+                                                             [](const EventSlot<T>& e) -> const T&
+                                                             {
+                                                                 return e.Event;
+                                                             }
+                                                         );
         }
 
         bool Any() const

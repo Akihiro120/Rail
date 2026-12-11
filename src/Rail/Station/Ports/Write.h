@@ -7,10 +7,10 @@
 
 namespace Rail
 {
-    template <Concept::IsEvent T> class Output : public PortBase
+    template <Concept::IsEvent T> class Write : public PortBase
     {
     public:
-        Output(Station* station) : PortBase(PortAccess::Write, typeid(T), Detail::TypeName<T>()), p_Station(station)
+        Write(Station* station) : PortBase(PortAccess::Write, typeid(T), Detail::TypeName<T>()), p_Station(station)
         {
             station->m_Ports.push_back(this);
         }
@@ -26,7 +26,7 @@ namespace Rail
             }
         }
 
-        void Emit(T&& event, EventOrder order = EventOrder::Continue)
+        void Emit(T&& event)
         {
             RAIL_ASSERT(p_Station->m_EventStore, "Produce called before OnAttach?");
 
@@ -34,19 +34,7 @@ namespace Rail
             // event.Meta.Sender = p_Station->m_Name;
             // event.Meta.Tick = 0;
 
-            switch (order)
-            {
-            case Rail::EventOrder::Continue:
-            {
-                m_Batch->Stage(std::move(event));
-                break;
-            }
-            case Rail::EventOrder::Defer:
-            {
-                m_Batch->StageNext(std::move(event));
-                break;
-            }
-            }
+            m_Batch->Stage(std::move(event));
         }
 
     private:

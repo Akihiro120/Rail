@@ -10,10 +10,10 @@
 
 namespace Rail
 {
-    template <Concept::IsEvent T> class InOut : public PortBase
+    template <Concept::IsEvent T> class Modify : public PortBase
     {
     public:
-        InOut(Station* station) : PortBase(PortAccess::Modify, typeid(T), Detail::TypeName<T>()), p_Station(station)
+        Modify(Station* station) : PortBase(PortAccess::Modify, typeid(T), Detail::TypeName<T>()), p_Station(station)
         {
             station->m_Ports.push_back(this);
         }

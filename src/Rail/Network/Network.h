@@ -2,6 +2,7 @@
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/EventStore.h"
 #include "Rail/Station/Station.h"
+#include "Rail/Threading/ThreadPool.h"
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -37,6 +38,7 @@ namespace Rail
                     port->Bind();
                 }
 
+                station->CreateAccessMap();
                 station->OnAttach();
                 station->CommitChanges();
 
@@ -61,8 +63,7 @@ namespace Rail
         void TickNetwork();
         void Validate();
         void BuildStages();
-        void RunStation(Station& station, double dt);
-        AccessMap CollectAccess(const Station& station);
+        bool Conflicts(const AccessMap& a, const AccessMap& b);
 
         std::vector<std::vector<std::size_t>> m_Stages;
         bool m_StagesDirty = true;
@@ -72,5 +73,7 @@ namespace Rail
 
         bool m_Running = true;
         std::uint64_t m_NetworkTick = 0;
+
+        ThreadPool m_ThreadPool;
     };
 }

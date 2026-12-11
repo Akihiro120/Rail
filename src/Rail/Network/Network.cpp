@@ -31,25 +31,36 @@ namespace Rail
     void Network::Tick(double dt)
     {
         // rebuild stages if dirty
-        if (!m_StagesDirty)
+        if (m_StagesDirty)
         {
             Validate();
             BuildStages();
         }
 
-        for (auto& station : m_Stations)
+        for (const auto& stage : m_Stages)
         {
-            if (station->IsActive())
+            for (int stationId : stage)
             {
-                station->OnTick(
-                    TickContext{
-                        .Tick = m_NetworkTick,
-                        .DeltaTime = dt,
-                    }
-                );
+                if (m_Stations[stationId]->IsActive())
+                {
+                    m_ThreadPool.QueueWork(
+                        [this, stationId, dt]()
+                        {
+                            this->m_Stations[stationId]->OnTick(
+                                TickContext{
+                                    .Tick = m_NetworkTick,
+                                    .DeltaTime = dt,
+                                }
+                            );
 
-                station->CommitChanges();
+                            this->m_Stations[stationId]->CommitChanges();
+                        }
+                    );
+                }
             }
+
+            m_ThreadPool.BeginWork();
+            m_ThreadPool.Wait();
         }
 
         TickNetwork();
@@ -65,6 +76,7 @@ namespace Rail
         // watch for exit event
         if (m_EventStore.GetOrCreateBatch<NetworkEvents::Exit>().Any())
         {
+            m_ThreadPool.Stop();
             Exit();
         }
     }
@@ -133,30 +145,75 @@ namespace Rail
                 {
                     RAIL_VALIDATION("{} reads {}, but no station emits it", crntStation.GetName(), port->EventName);
                 }
+                else if (writtenAfter)
+                {
+                    RAIL_INFO(
+                        "{0} is written after {1}, {1} will only see deferred version of {0}",
+                        port->EventName,
+                        crntStation.GetName()
+                    );
+                }
             }
         }
+    }
+
+    bool Network::Conflicts(const AccessMap& a, const AccessMap& b)
+    {
+        for (auto& [type, accessA] : a)
+        {
+            auto it = b.find(type);
+
+            // see if at least one member of the access map of another station
+            // for a type is writing it, if it is then they conflict
+            // otherwise they do not conflict
+            if (it != b.end() && !(accessA == PortAccess::Read && it->second == PortAccess::Read))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     void Network::BuildStages()
     {
-    }
-
-    void Network::RunStation(Station& station, double dt)
-    {
-    }
-
-    AccessMap Network::CollectAccess(const Station& station)
-    {
-        AccessMap map;
-        for (const PortBase* port : station.m_Ports)
+        std::vector<AccessMap> access;
+        for (auto& station : m_Stations)
         {
-            auto [it, inserted] = map.try_emplace(port->EventType, port->Access);
-            if (!inserted)
-            {
-                it->second = std::max(it->second, port->Access);
-            }
+            access.push_back(station->m_AccessMap);
         }
 
-        return map;
+        // for each station i..numStations, put them in order by stage,
+        // multiple stations can share a stage, those stations dont conflict
+        std::vector<std::size_t> stageOf(m_Stations.size(), 0);
+        std::size_t stageCount = 0;
+
+        // for each station, i
+        for (int i = 0; i < m_Stations.size(); i++)
+        {
+            // check against other stations before it, j
+            for (int j = 0; j < i; j++)
+            {
+                // check for conflict
+                // i conflicts with j
+                if (Conflicts(access[i], access[j]))
+                {
+                    // try to move i in after the current stage j is on to preserve order
+                    // this is done via the + 1
+                    stageOf[i] = std::max(stageOf[i], stageOf[j] + 1);
+                }
+            }
+
+            stageCount = std::max(stageCount, stageOf[i] + 1);
+        }
+
+        m_Stages.assign(stageCount, {});
+        for (int i = 0; i < m_Stations.size(); i++)
+        {
+            m_Stages[stageOf[i]].push_back(i);
+        }
+
+        m_StagesDirty = false;
+        RAIL_LOG("Stage graph built");
     }
 }

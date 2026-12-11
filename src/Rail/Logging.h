@@ -1,8 +1,10 @@
 #pragma once
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <format>
+#include <mutex>
 #include <string>
 
 namespace Rail
@@ -79,10 +81,11 @@ namespace Rail
 
     namespace Internal
     {
-        inline LogCallback s_LogCallback = nullptr;
+        inline std::atomic<LogCallback> s_LogCallback = nullptr;
+        inline std::mutex s_LogMutex;
         inline void SetLogCallback(LogCallback callback)
         {
-            s_LogCallback = callback;
+            s_LogCallback.store(callback);
         }
     }
 
@@ -108,19 +111,6 @@ namespace Rail
     }
 
     // log to the callback supplied above
-    template <typename... Args> inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args);
-
-    // sets the process-wide callback that receives every log message
-    inline void SetLogCallback(LogCallback callback)
-    {
-        Internal::SetLogCallback(callback);
-        if (callback)
-        {
-            Log(LogType::Info, "Enabled log callback");
-        }
-    }
-
-    // log to the callback supplied above
     template <typename... Args> inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
         // check if the log callback is valid, if not then dont do anything
@@ -131,7 +121,19 @@ namespace Rail
 
         // INFO: message may outlive temporary given to the callback
         std::string message = std::format(fmt, std::forward<Args>(args)...);
+
+        std::lock_guard<std::mutex> lock(Internal::s_LogMutex);
         (*Internal::s_LogCallback)(type, message.c_str());
+    }
+
+    // sets the process-wide callback that receives every log message
+    inline void SetLogCallback(LogCallback callback)
+    {
+        Internal::SetLogCallback(callback);
+        if (callback)
+        {
+            Log(LogType::Info, "Enabled log callback");
+        }
     }
 }
 

@@ -9,7 +9,8 @@ namespace Rail
     {
         Read,
         Modify,
-        Write
+        Write,
+        WriteDefer,
     };
 
     using AccessMap = std::unordered_map<std::type_index, PortAccess>;

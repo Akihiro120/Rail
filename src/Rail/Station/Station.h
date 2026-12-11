@@ -10,9 +10,10 @@ namespace Rail
 {
     class Station
     {
-        template <Concept::IsEvent T> friend class Input;
-        template <Concept::IsEvent T> friend class Output;
-        template <Concept::IsEvent T> friend class InOut;
+        template <Concept::IsEvent T> friend class Read;
+        template <Concept::IsEvent T> friend class Write;
+        template <Concept::IsEvent T> friend class Modify;
+        template <Concept::IsEvent T> friend class WriteDefer;
 
         friend class Network;
         friend class PortBase;
@@ -37,6 +38,7 @@ namespace Rail
         void Deactivate();
         void Activate();
         void Toggle();
+        void CreateAccessMap();
 
         std::string_view GetName() const;
 
@@ -50,6 +52,7 @@ namespace Rail
 
         std::vector<PortBase*> m_Ports;
         std::vector<IEventBatch*> m_CommitList;
+        AccessMap m_AccessMap;
     };
 
     namespace Concept

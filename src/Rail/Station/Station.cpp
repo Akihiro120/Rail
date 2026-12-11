@@ -61,4 +61,16 @@ namespace Rail
             batch->Rollback();
         }
     }
+
+    void Station::CreateAccessMap()
+    {
+        for (const PortBase* port : m_Ports)
+        {
+            auto [it, inserted] = m_AccessMap.try_emplace(port->EventType, port->Access);
+            if (!inserted)
+            {
+                it->second = std::max(it->second, port->Access);
+            }
+        }
+    }
 }

@@ -18,19 +18,26 @@
 //     };
 // }
 
-#define RAIL_INPUT(name, ...)                                                                                          \
-    Rail::Input<__VA_ARGS__> name                                                                                      \
-    {                                                                                                                  \
-        this                                                                                                           \
-    }
-#define RAIL_OUTPUT(name, ...)                                                                                         \
-    Rail::Output<__VA_ARGS__> name                                                                                     \
+#define RAIL_READ(name, ...)                                                                                           \
+    Rail::Read<__VA_ARGS__> name                                                                                       \
     {                                                                                                                  \
         this                                                                                                           \
     }
 
-#define RAIL_INOUT(name, ...)                                                                                          \
-    Rail::InOut<__VA_ARGS__> name                                                                                      \
+#define RAIL_WRITE(name, ...)                                                                                          \
+    Rail::Write<__VA_ARGS__> name                                                                                      \
+    {                                                                                                                  \
+        this                                                                                                           \
+    }
+
+#define RAIL_WRITE_DEFER(name, ...)                                                                                    \
+    Rail::WriteDefer<__VA_ARGS__> name                                                                                 \
+    {                                                                                                                  \
+        this                                                                                                           \
+    }
+
+#define RAIL_MODIFY(name, ...)                                                                                         \
+    Rail::Modify<__VA_ARGS__> name                                                                                     \
     {                                                                                                                  \
         this                                                                                                           \
     }
