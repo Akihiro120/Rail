@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <iterator>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -20,7 +22,7 @@ namespace Rail
 
         virtual void Clear() = 0;
         virtual void Commit() = 0;
-        virtual void ClearStaged() = 0;
+        virtual void Rollback() = 0;
     };
 
     // this holds the events of a specific type
@@ -32,12 +34,8 @@ namespace Rail
         EventBatch() = default;
         ~EventBatch() = default;
 
-        void AddEvent(T&& event)
+        void Stage(T&& event)
         {
-            // move the event, we dont want to copy expensive data
-            // TEST: add this as a test to ensure events arent copied at any stage, and are only moved
-            // NOTE: we only want to move data that is unowned, if the data is owned then just copy it
-            // NOTE: we want to convert const T&, to just T for storage
             m_StagedEvents.push_back(
                 EventSlot<T>{
                     .Event = std::forward<T>(event),
@@ -46,7 +44,7 @@ namespace Rail
             );
         }
 
-        void AddNextEvent(T&& event)
+        void StageNext(T&& event)
         {
             // the next events dont need to be staged as they are staged until next tick
             m_StagedNextEvents.push_back(
@@ -95,7 +93,7 @@ namespace Rail
             m_StagedNextEvents.clear();
         }
 
-        virtual void ClearStaged() override
+        virtual void Rollback() override
         {
             for (EventSlot<T>& event : m_CurrentEvents)
             {
@@ -106,7 +104,34 @@ namespace Rail
             m_StagedNextEvents.clear();
         }
 
+        // returns true if there are any unhandled events
+        bool Any() const
+        {
+            return std::ranges::any_of(m_CurrentEvents, IsUnhandled);
+        }
+
+        std::size_t Count() const
+        {
+            return std::ranges::count_if(m_CurrentEvents, IsUnhandled);
+        }
+
+        // read-only queries over the current (committed) events; these never create a batch
+        auto Unhandled() const
+        {
+            return m_CurrentEvents | std::views::filter(IsUnhandled);
+        }
+
+        auto Unhandled()
+        {
+            return m_CurrentEvents | std::views::filter(IsUnhandled);
+        }
+
     private:
+        static bool IsUnhandled(const EventSlot<T>& e)
+        {
+            return !e.Handled;
+        }
+
         std::vector<EventSlot<T>> m_CurrentEvents;
         std::vector<EventSlot<T>> m_NextEvents;
 

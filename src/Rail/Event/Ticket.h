@@ -17,16 +17,18 @@ namespace Rail
     // this will act as a payload when used in Produce<T>() @ Station.
     // users can choose to copy data into it, or move data into it
     // NOTE: this can be used as an payload for the event, and metadata
-    template <typename T>
-    struct Ticket
+    struct TicketMetadata
     {
-
-        T Data;
-
-        // meta data
         std::string_view Sender;
         std::uint64_t Tick = 0;
         TicketPriority Priority = TicketPriority::Standard;
+    };
+
+    template <typename T> struct Ticket
+    {
+
+        T Data;
+        TicketMetadata Meta;
     };
 
     template <std::derived_from<Event> E>
@@ -34,7 +36,9 @@ namespace Rail
     {
         return Ticket<E>{
             .Data = std::move(event),
-            .Priority = priority,
+            .Meta = TicketMetadata{
+                .Priority = priority,
+            },
         };
     }
 }
