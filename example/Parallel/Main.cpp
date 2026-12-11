@@ -464,8 +464,8 @@ int main(int argc, char** argv)
 
     struct Row
     {
-        const Layout* Layout;
-        Result Result;
+        const Layout* Definition;
+        Result Outcome;
     };
     std::vector<Row> rows;
 
@@ -510,7 +510,7 @@ int main(int argc, char** argv)
         }
     }
 
-    bool allCorrect = std::ranges::all_of(rows, [](const Row& row) { return row.Result.Correct(); });
+    bool allCorrect = std::ranges::all_of(rows, [](const Row& row) { return row.Outcome.Correct(); });
 
     std::println("");
     std::println("Summary");
@@ -519,9 +519,9 @@ int main(int argc, char** argv)
     std::println("  {:<36} {:>12} {:>8} {:>8} {:>13}", "layout", "parallelism", "best", "threads", "correctness");
     for (const Row& row : rows)
     {
-        std::println("  {:<36} {:>11.2f}x {:>7.1f}x {:>8} {:>13}", row.Layout->Name, row.Result.Parallelism(),
-                     BestParallelism(*row.Layout, threads), std::format("{}/{}", row.Result.ThreadsUsed, threads),
-                     row.Result.Correct() ? "PASS" : "FAIL");
+        std::println("  {:<36} {:>11.2f}x {:>7.1f}x {:>8} {:>13}", row.Definition->Name, row.Outcome.Parallelism(),
+                     BestParallelism(*row.Definition, threads), std::format("{}/{}", row.Outcome.ThreadsUsed, threads),
+                     row.Outcome.Correct() ? "PASS" : "FAIL");
     }
     std::println("");
     std::println("{}", allCorrect ? "All layouts produced correct results."
