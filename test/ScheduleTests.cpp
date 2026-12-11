@@ -1,6 +1,7 @@
 // Tests for the threaded schedule, through the public API only.
 //
 // - ThreadAffinity: RAIL_MAIN_THREADED() stations always run on the thread that calls Tick; others run on the pool.
+// - Workers: SetNumberOfWorkers limits the pool, and bad worker counts fall back to one worker.
 // - ScheduleOrder: stations that conflict keep their insertion order, even when stations run on several threads.
 // - ScheduleProperty: random railings run on the real, threaded scheduler, and every station must see exactly what
 //   a plain single-threaded model of Rail's rules says it would. The model lives in this file and uses no Rail code,
@@ -557,6 +558,106 @@ TEST(ThreadAffinity, MainThreadIsDeclaredOnTheType)
 {
     static_assert(Rail::IsMainThreaded<MainThreadStation<0>>);
     static_assert(!Rail::IsMainThreaded<PoolStation<0>>);
+}
+
+// ---- worker threads ----
+
+namespace
+{
+    // runs four independent pool stations for a number of ticks and returns how many different threads they used
+    std::size_t PoolThreadsUsed(Rail::Network& network, int ticks)
+    {
+        ThreadLog log;
+        network.AddStation<PoolStation<0>>(&log);
+        network.AddStation<PoolStation<1>>(&log);
+        network.AddStation<PoolStation<2>>(&log);
+        network.AddStation<PoolStation<3>>(&log);
+
+        for (int i = 0; i < ticks; ++i)
+        {
+            network.Tick(0.0);
+        }
+
+        EXPECT_EQ(log.Ids.size(), static_cast<std::size_t>(ticks) * 4);
+        std::set<std::thread::id> threads(log.Ids.begin(), log.Ids.end());
+        EXPECT_FALSE(threads.contains(std::this_thread::get_id()));
+        return threads.size();
+    }
+}
+
+TEST(Workers, DefaultIsHalfTheHardwareThreadsAndAtLeastOne)
+{
+    Rail::Network network;
+    std::size_t used = PoolThreadsUsed(network, 50);
+
+    std::size_t expected = std::max<std::size_t>(1, std::thread::hardware_concurrency() / 2);
+    EXPECT_GE(used, 1u);
+    EXPECT_LE(used, expected);
+}
+
+TEST(Workers, OneWorkerRunsEveryPoolStationOnOneThread)
+{
+    Rail::Network network;
+    network.SetNumberOfWorkers(1);
+
+    EXPECT_EQ(PoolThreadsUsed(network, 20), 1u);
+}
+
+TEST(Workers, SetNumberOfWorkersLimitsTheThreadsUsed)
+{
+    if (std::thread::hardware_concurrency() < 2)
+    {
+        GTEST_SKIP() << "needs at least 2 hardware threads";
+    }
+
+    Rail::Network network;
+    network.SetNumberOfWorkers(2);
+
+    std::size_t used = PoolThreadsUsed(network, 50);
+    EXPECT_GE(used, 1u);
+    EXPECT_LE(used, 2u);
+}
+
+TEST(Workers, ZeroWorkersFallsBackToOne)
+{
+    // zero workers would leave every pool station waiting forever
+    LogCapture logs;
+    Rail::Network network;
+    network.SetNumberOfWorkers(0);
+
+    EXPECT_EQ(logs.Count(Rail::LogType::Fatal), 1);
+    EXPECT_EQ(PoolThreadsUsed(network, 20), 1u);
+}
+
+TEST(Workers, MoreWorkersThanHardwareThreadsFallsBackToOne)
+{
+    LogCapture logs;
+    Rail::Network network;
+    network.SetNumberOfWorkers(std::thread::hardware_concurrency() + 1);
+
+    EXPECT_EQ(logs.Count(Rail::LogType::Fatal), 1);
+    EXPECT_EQ(PoolThreadsUsed(network, 20), 1u);
+}
+
+TEST(Workers, MainThreadedStationsDoNotNeedTheWorkers)
+{
+    // main-threaded stations run on the ticking thread whatever the worker count
+    Rail::Network network;
+    network.SetNumberOfWorkers(1);
+
+    ThreadLog log;
+    network.AddStation<MainThreadStation<0>>(&log);
+    network.AddStation<MainThreadStation<1>>(&log);
+    for (int i = 0; i < 10; ++i)
+    {
+        network.Tick(0.0);
+    }
+
+    ASSERT_EQ(log.Ids.size(), 20u);
+    for (std::thread::id id : log.Ids)
+    {
+        EXPECT_EQ(id, std::this_thread::get_id());
+    }
 }
 
 // ---- ordering ----

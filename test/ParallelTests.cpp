@@ -290,6 +290,18 @@ namespace
             }
         }
 
+        // the default worker count is half the hardware threads, which can be a single worker on small machines
+        bool UseWorkers(std::size_t workers)
+        {
+            if (std::thread::hardware_concurrency() < workers)
+            {
+                return false;
+            }
+
+            network.SetNumberOfWorkers(workers);
+            return true;
+        }
+
         Rail::Network network;
     };
 
@@ -506,6 +518,11 @@ TEST_F(ParallelSafety, WritersOfTheSameTypeNeverOverlap)
 TEST_F(ParallelSchedule, IndependentStationsRunConcurrently)
 {
     // each station waits for the other; run one after another, the first one times out
+    if (!UseWorkers(2))
+    {
+        GTEST_SKIP() << "needs at least 2 hardware threads";
+    }
+
     Rendezvous rendezvous(2);
     bool met0 = false, met1 = false;
 
@@ -520,6 +537,11 @@ TEST_F(ParallelSchedule, IndependentStationsRunConcurrently)
 TEST_F(ParallelSchedule, IndependentWritersRunConcurrently)
 {
     // writers of different types share nothing, so their trackers must see them overlap
+    if (!UseWorkers(2))
+    {
+        GTEST_SKIP() << "needs at least 2 hardware threads";
+    }
+
     OverlapTracker tracker;
 
     network.AddStation<TrackedSource<0>>(&tracker);

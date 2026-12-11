@@ -16,4 +16,5 @@ add_executable(RailTests ${RAIL_TEST_SOURCES})
 target_link_libraries(RailTests PRIVATE Rail::Rail GTest::gtest_main)
 
 include(GoogleTest)
-gtest_discover_tests(RailTests)
+# a scheduling bug can deadlock a tick; fail that test instead of hanging the whole run
+gtest_discover_tests(RailTests PROPERTIES TIMEOUT 60)
