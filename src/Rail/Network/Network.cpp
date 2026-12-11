@@ -54,7 +54,7 @@ namespace Rail
                     // PERF: Allow the main thread to work instead of just waiting
                     Task task = {
                         .Station = m_Stations[stationId].get(),
-                        .DeltaTime = (float)dt,
+                        .DeltaTime = dt,
                         .Tick = m_NetworkTick,
                     };
 
