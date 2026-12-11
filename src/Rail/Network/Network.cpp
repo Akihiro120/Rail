@@ -37,6 +37,7 @@ namespace Rail
             BuildStages();
 
             m_ThreadPool.CreateThreads();
+            m_StagesDirty = false;
         }
 
         for (const auto& stage : m_Stages)
@@ -230,7 +231,6 @@ namespace Rail
             m_Stages[stageOf[i]].push_back(i);
         }
 
-        m_StagesDirty = false;
         RAIL_LOG("Stage graph built");
     }
 
