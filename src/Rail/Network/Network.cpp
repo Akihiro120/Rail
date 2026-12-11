@@ -1,6 +1,7 @@
 #include "Network.h"
 #include "NetworkEvents.h"
 #include "Rail/Station/Station.h"
+#include "Rail/Threading/Task.h"
 #include <ranges>
 #include <typeindex>
 
@@ -50,25 +51,22 @@ namespace Rail
                 if (m_Stations[stationId]->IsActive())
                 {
                     // PERF: Run stages with a single station on the main thread
-                    auto func = [this, dt, stationId]()
-                    {
-                        m_Stations[stationId]->OnTick(
-                            TickContext{
-                                .Tick = m_NetworkTick,
-                                .DeltaTime = dt,
-                            }
-                        );
-                        this->m_Stations[stationId]->CommitChanges();
+                    // PERF: Allow the main thread to work instead of just waiting
+                    Task task = {
+                        .Station = m_Stations[stationId].get(),
+                        .DeltaTime = dt,
+                        .Tick = m_NetworkTick,
                     };
+
                     // run it on the main thread
                     if (m_Stations[stationId]->m_MainThreaded || stage.size() <= 1)
                     {
-                        func();
+                        m_ThreadPool.QueueSingleThreadedWork(std::move(task));
                     }
                     else
                     {
                         // thread it
-                        m_ThreadPool.QueueWork(func);
+                        m_ThreadPool.QueueMultithreadedWork(std::move(task));
                     }
                 }
             }

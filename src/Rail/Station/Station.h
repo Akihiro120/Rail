@@ -32,6 +32,7 @@ namespace Rail
         template <Concept::IsEvent T>
         friend class WriteDefer;
 
+        friend class Task;
         friend class Network;
         friend class PortBase;
 

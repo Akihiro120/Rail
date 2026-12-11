@@ -12,6 +12,8 @@ namespace Rail
 {
     class Network
     {
+        friend class Task;
+
     public:
         Network();
         ~Network();
