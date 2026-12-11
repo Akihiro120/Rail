@@ -7,10 +7,12 @@
 
 namespace Rail
 {
-    template <Concept::IsEvent T> class WriteDefer : public PortBase
+    template <Concept::IsEvent T>
+    class WriteDefer : public PortBase
     {
     public:
-        WriteDefer(Station* station) : PortBase(PortAccess::Write, typeid(T), Detail::TypeName<T>()), p_Station(station)
+        WriteDefer(Station* station)
+            : PortBase(PortAccess::WriteDefer, typeid(T), Detail::TypeName<T>()), p_Station(station)
         {
             station->m_Ports.push_back(this);
         }
