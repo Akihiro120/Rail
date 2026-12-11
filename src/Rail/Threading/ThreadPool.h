@@ -1,7 +1,7 @@
 #pragma once
 #include "Rail/Logging.h"
+#include <algorithm>
 #include <condition_variable>
-#include <cstdlib>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -12,7 +12,7 @@ namespace Rail
     class ThreadPool
     {
     public:
-        ThreadPool() : m_NumWorkers(std::thread::hardware_concurrency() / 2)
+        ThreadPool() : m_NumWorkers(std::max(1, (int)(std::thread::hardware_concurrency() / 2)))
         {
         }
 
