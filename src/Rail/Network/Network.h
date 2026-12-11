@@ -55,6 +55,8 @@ namespace Rail
                     // We failed to create and attach the station, discard all staged at this point
                     station->RollbackChanges();
                     RAIL_ERROR("{}", e.what());
+
+                    return;
                 }
 
                 // add station to railing
