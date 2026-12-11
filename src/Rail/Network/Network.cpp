@@ -35,6 +35,8 @@ namespace Rail
         {
             Validate();
             BuildStages();
+
+            m_ThreadPool.CreateThreads();
         }
 
         for (const auto& stage : m_Stages)
@@ -230,5 +232,10 @@ namespace Rail
 
         m_StagesDirty = false;
         RAIL_LOG("Stage graph built");
+    }
+
+    void Network::SetNumberOfWorkers(std::size_t num)
+    {
+        m_ThreadPool.SetNumWorkers(num);
     }
 }

@@ -71,6 +71,7 @@ namespace Rail
 
         bool IsRunning() const;
         void Exit();
+        void SetNumberOfWorkers(std::size_t num);
 
     private:
         void TickNetwork();

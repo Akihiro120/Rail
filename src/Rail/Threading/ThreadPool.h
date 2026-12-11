@@ -12,8 +12,14 @@ namespace Rail
     class ThreadPool
     {
     public:
-        ThreadPool() : m_NumWorkers(8)
+        ThreadPool() : m_NumWorkers(std::thread::hardware_concurrency() / 2)
         {
+        }
+
+        void CreateThreads()
+        {
+            m_Threads.clear();
+
             // create threads
             for (int i = 0; i < m_NumWorkers; i++)
             {
