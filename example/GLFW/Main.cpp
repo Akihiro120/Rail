@@ -11,6 +11,7 @@ struct PressedKeyEvent : public Rail::Event
 class GLFWStation : public Rail::Station
 {
 public:
+    RAIL_MAIN_THREADED();
     Rail::Write<PressedKeyEvent> m_KeyEvents{this};
 
     GLFWStation(int width, int height)
@@ -62,6 +63,7 @@ private:
 class KeyReaderStation : public Rail::Station
 {
 public:
+    RAIL_MAIN_THREADED();
     RAIL_MODIFY(m_KeyEvents, PressedKeyEvent);
     RAIL_WRITE(m_NetworkEvents, Rail::NetworkEvents::Exit);
 
