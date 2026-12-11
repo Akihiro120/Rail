@@ -40,6 +40,29 @@ namespace
 {
     // everything consumed is added here, so the compiler can't remove the work
     std::uint64_t g_Sink = 0;
+
+    // stations in the same stage run at the same time, so they must never write to g_Sink directly. each one sums
+    // into its own LocalSink, which adds to g_Sink when the station is destroyed, on the thread that owns the network
+    class LocalSink
+    {
+    public:
+        LocalSink() = default;
+        LocalSink(const LocalSink&) = delete;
+        LocalSink& operator=(const LocalSink&) = delete;
+
+        ~LocalSink()
+        {
+            g_Sink += m_Sum;
+        }
+
+        void Add(std::uint64_t value)
+        {
+            m_Sum += value;
+        }
+
+    private:
+        std::uint64_t m_Sum = 0;
+    };
 }
 
 // ---- stations ----
@@ -75,13 +98,14 @@ public:
     {
         for (auto value : m_ValueIn.Dispatch())
         {
-            g_Sink += value->X;
+            m_Sink.Add(value->X);
             value.Handle();
         }
     }
 
 private:
     Rail::Modify<Value> m_ValueIn{this};
+    LocalSink m_Sink;
 };
 
 // reads every Value through Observe, without handling it
@@ -92,12 +116,13 @@ public:
     {
         for (const Value& value : m_ValueIn.Observe())
         {
-            g_Sink += value.X;
+            m_Sink.Add(value.X);
         }
     }
 
 private:
     Rail::Read<Value> m_ValueIn{this};
+    LocalSink m_Sink;
 };
 
 // produces `count` events every tick, each owning a heap buffer of `size` elements
@@ -131,13 +156,14 @@ public:
     {
         for (auto payload : m_PayloadIn.Dispatch())
         {
-            g_Sink += payload->Data.front();
+            m_Sink.Add(payload->Data.front());
             payload.Handle();
         }
     }
 
 private:
     Rail::Modify<Payload> m_PayloadIn{this};
+    LocalSink m_Sink;
 };
 
 // first stage of a pipeline: produces `count` Stage<0> events every tick
@@ -187,13 +213,14 @@ public:
     {
         for (auto event : m_StageIn.Dispatch())
         {
-            g_Sink += event->X;
+            m_Sink.Add(event->X);
             event.Handle();
         }
     }
 
 private:
     Rail::Modify<Stage<N>> m_StageIn{this};
+    LocalSink m_Sink;
 };
 
 // does nothing; measures the cost of a station on its own
