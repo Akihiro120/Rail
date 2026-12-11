@@ -111,7 +111,8 @@ namespace Rail
     }
 
     // log to the callback supplied above
-    template <typename... Args> inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
+    template <typename... Args>
+    inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
         // check if the log callback is valid, if not then dont do anything
         if (!Internal::s_LogCallback)
@@ -123,7 +124,13 @@ namespace Rail
         std::string message = std::format(fmt, std::forward<Args>(args)...);
 
         std::lock_guard<std::mutex> lock(Internal::s_LogMutex);
-        (*Internal::s_LogCallback)(type, message.c_str());
+        auto callback = Internal::s_LogCallback.load(std::memory_order_acquire);
+
+        // 2. Check for null and invoke the local copy
+        if (callback)
+        {
+            (*callback)(type, message.c_str());
+        }
     }
 
     // sets the process-wide callback that receives every log message

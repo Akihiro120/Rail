@@ -7,19 +7,19 @@ namespace Rail
     struct Task
     {
 
-        Station* Station;
+        Station* StationPtr;
         double DeltaTime;
         std::uint64_t Tick;
 
         void operator()() const
         {
-            Station->OnTick(
+            StationPtr->OnTick(
                 TickContext{
                     .Tick = Tick,
                     .DeltaTime = DeltaTime,
                 }
             );
-            Station->CommitChanges();
+            StationPtr->CommitChanges();
         }
     };
 }

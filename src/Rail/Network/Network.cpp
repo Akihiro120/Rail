@@ -53,7 +53,7 @@ namespace Rail
                     // PERF: Run stages with a single station on the main thread
                     // PERF: Allow the main thread to work instead of just waiting
                     Task task = {
-                        .Station = m_Stations[stationId].get(),
+                        .StationPtr = m_Stations[stationId].get(),
                         .DeltaTime = dt,
                         .Tick = m_NetworkTick,
                     };
