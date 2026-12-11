@@ -71,6 +71,7 @@ target_link_libraries(MyApp PRIVATE Rail::Rail)
 | --- | --- | --- |
 | `RAIL_BUILD_EXAMPLES` | `ON` when Rail is the top-level project, otherwise `OFF` | Builds every example project in `example/`. The GLFW example downloads GLFW on configure. |
 | `RAIL_BUILD_TESTS` | `ON` when Rail is the top-level project, otherwise `OFF` | Builds the GoogleTest suite in `test/`. GoogleTest is downloaded on configure. |
+| `RAIL_ENABLE_TSAN` | `OFF` | Builds everything with ThreadSanitizer (`-fsanitize=thread`) to catch data races between Stations. Use a separate build directory. |
 
 Either option can be overridden, for example `-DRAIL_BUILD_TESTS=OFF`.
 
@@ -93,6 +94,7 @@ rail_add_example(MyExample Main.cpp)
 | `example/Basic` | A four-Station pipeline that produces, changes, reads and consumes events. Walked through below. |
 | `example/GLFW` | A window whose key presses become events. A second Station reads them and stops the network when Escape is pressed. Shows constructor arguments, `OnDetach`, a real-time tick loop and `NetworkEvents::Exit`. |
 | `example/Benchmark` | Times `Network::Tick` for common Station layouts. See [Benchmarks](#benchmarks). |
+| `example/Parallel` | Runs CPU-heavy Station layouts (independent pipelines, fan-out, a dependent chain) and reports how much of their work overlapped, while checking every result against a plain loop. Usage: `Parallel [ticks] [iterations]`. |
 
 ---
 
