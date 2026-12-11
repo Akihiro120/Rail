@@ -7,6 +7,13 @@ set (CMAKE_CXX_STANDARD_REQUIRED ON)
 # on when building Rail directly, off when Rail is pulled in by another project
 option(RAIL_BUILD_TESTS "Build the Rail test suite" ${PROJECT_IS_TOP_LEVEL})
 option(RAIL_BUILD_EXAMPLES "Build the Rail examples" ${PROJECT_IS_TOP_LEVEL})
+option(RAIL_ENABLE_TSAN "Build everything with ThreadSanitizer to catch data races" OFF)
+
+# applied before any target is created, so Rail, the tests, the examples and GoogleTest are all instrumented
+if (RAIL_ENABLE_TSAN)
+    add_compile_options(-fsanitize=thread -g -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+endif()
 
 set (RAIL_SOURCES
     src/Rail/Network/Network.cpp
