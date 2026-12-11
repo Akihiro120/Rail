@@ -12,10 +12,10 @@ namespace
     // shared state the test stations write to, reset before every test
     struct Observed
     {
-        inline static std::vector<int> First;
-        inline static std::vector<int> Second;
-        inline static std::vector<int> Dispatched;
-        inline static std::vector<const Ping*> Addresses;
+        inline static Recorder<int> First;
+        inline static Recorder<int> Second;
+        inline static Recorder<int> Dispatched;
+        inline static Recorder<const Ping*> Addresses;
 
         static void Reset()
         {
@@ -66,7 +66,7 @@ namespace
     };
 
     // observes pings into the given list
-    template <std::vector<int>& Out> class Observer : public Rail::Station
+    template <Recorder<int>& Out> class Observer : public Rail::Station
     {
     public:
         Rail::Read<Ping> m_PingIn{this};
@@ -346,8 +346,10 @@ TEST_F(ObserveTest, YieldsConstReferencesAndWorksFromConstMembers)
 
 TEST_F(ObserveTest, TickingDoesNotCreateBatches)
 {
-    // ports create their batches when the station is added; nothing may create one during a tick
+    // ports create their batches when the station is added, so observing must not create one. the first tick builds
+    // the stages and the network's own batches, so measure a later tick
     network.AddStation<FirstObserver>();
+    network.Tick(0.0);
 
     int before = logs.Count(Rail::LogType::Info);
     network.Tick(0.0);

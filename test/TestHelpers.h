@@ -2,6 +2,7 @@
 #include "Rail/Event/Event.h"
 #include "Rail/Logging.h"
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -111,5 +112,21 @@ namespace RailTest
 
     private:
         inline static std::vector<LogEntry> s_Entries;
+    };
+
+    // a vector that stations can record into from several threads at once; push_back takes a lock.
+    // read it once the ticks are done, so the reads need no lock
+    template <typename T>
+    class Recorder : public std::vector<T>
+    {
+    public:
+        void push_back(T value)
+        {
+            std::lock_guard lock(m_Mutex);
+            std::vector<T>::push_back(std::move(value));
+        }
+
+    private:
+        std::mutex m_Mutex;
     };
 }

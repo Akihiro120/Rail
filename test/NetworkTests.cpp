@@ -1,5 +1,6 @@
 #include "Rail.h"
 #include "TestHelpers.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <stdexcept>
 #include <string>
@@ -11,8 +12,8 @@ namespace
     // shared state the test stations write to, reset before every test
     struct Observed
     {
-        inline static std::vector<std::string> Calls;
-        inline static std::vector<int> Seen;
+        inline static Recorder<std::string> Calls;
+        inline static Recorder<int> Seen;
         inline static int Tick = 0;
 
         static void Reset()
@@ -175,17 +176,25 @@ TEST_F(NetworkTest, OnAttachRunsWhenStationIsAdded)
     EXPECT_EQ(Observed::Calls, (std::vector<std::string>{"attach A", "attach B"}));
 }
 
-TEST_F(NetworkTest, StationsTickInInsertionOrder)
+TEST_F(NetworkTest, IndependentStationsEachTickOncePerTick)
 {
+    // these share no event types, so they may run at the same time and in any order; the order of stations that do
+    // conflict is covered by ScheduleOrder.ConflictingStationsRunInInsertionOrder
     network.AddStation<StationC>();
     network.AddStation<StationA>();
     network.AddStation<StationB>();
     Observed::Calls.clear();
 
-    Tick();
-    Tick();
+    for (int tick = 0; tick < 2; ++tick)
+    {
+        Tick();
 
-    EXPECT_EQ(Observed::Calls, (std::vector<std::string>{"tick C", "tick A", "tick B", "tick C", "tick A", "tick B"}));
+        ASSERT_EQ(Observed::Calls.size(), 3u);
+        std::vector<std::string> calls(Observed::Calls.begin(), Observed::Calls.end());
+        std::ranges::sort(calls);
+        EXPECT_EQ(calls, (std::vector<std::string>{"tick A", "tick B", "tick C"})) << "tick " << tick;
+        Observed::Calls.clear();
+    }
 }
 
 TEST_F(NetworkTest, DuplicateStationTypesAreAllowed)

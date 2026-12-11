@@ -1,5 +1,6 @@
 #include "Rail.h"
 #include "TestHelpers.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <memory>
 #include <stdexcept>
@@ -13,8 +14,8 @@ namespace
     // shared state the test stations write to, reset before every test
     struct Observed
     {
-        inline static std::vector<std::string> Calls;
-        inline static std::vector<int> Values;
+        inline static Recorder<std::string> Calls;
+        inline static Recorder<int> Values;
 
         static void Reset()
         {
@@ -293,9 +294,11 @@ TEST_F(AddStationTest, DuplicateStationsKeepTheirOwnArguments)
 
     EXPECT_EQ(logs.Count(Rail::LogType::Warn), 0);
 
-    // both instances exist, each with its own argument, in the order they were added
+    // both instances exist, each with its own argument; they share nothing, so they may run in either order
     network.Tick(0.0);
-    EXPECT_EQ(Observed::Values, (std::vector<int>{1, 2}));
+    std::vector<int> values(Observed::Values.begin(), Observed::Values.end());
+    std::ranges::sort(values);
+    EXPECT_EQ(values, (std::vector<int>{1, 2}));
 }
 
 TEST_F(AddStationTest, ConstructorRejectingArgumentIsNotAdded)

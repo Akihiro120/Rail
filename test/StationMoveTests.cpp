@@ -11,8 +11,8 @@ namespace MoveTest
 {
     struct Seen
     {
-        inline static std::vector<const Rail::Station*> Addresses;
-        inline static std::vector<int> Pings;
+        inline static Recorder<const Rail::Station*> Addresses;
+        inline static Recorder<int> Pings;
 
         static void Reset()
         {

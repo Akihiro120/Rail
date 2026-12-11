@@ -9,8 +9,8 @@ namespace
     // shared state the test stations write to, reset before every test
     struct Observed
     {
-        inline static std::vector<int> Seen;
-        inline static std::vector<int> SeenLater;
+        inline static Recorder<int> Seen;
+        inline static Recorder<int> SeenLater;
         inline static int SameTickSeen = 0;
 
         static void Reset()
@@ -138,7 +138,7 @@ namespace
         void OnAttach() override
         {
             CountingEvent event(5);
-            m_CountingEventOut.Emit(event);
+            m_CountingEventOut.Emit(CountingEvent(event));
         }
     };
 
@@ -250,7 +250,7 @@ TEST_F(StationTest, HandledEventsAreHiddenFromLaterStations)
     EXPECT_EQ(Observed::SeenLater, (std::vector<int>{1, 3}));
 }
 
-TEST_F(StationTest, CreateTicketFromLvalueCopiesOnce)
+TEST_F(StationTest, EmittingACopyOfAnLvalueCopiesOnce)
 {
     network.AddStation<CopyingProducer>();
     network.AddStation<CountingReader>();

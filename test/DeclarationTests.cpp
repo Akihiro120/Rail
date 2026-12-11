@@ -17,10 +17,10 @@ namespace DeclTest
 {
     struct Seen
     {
-        inline static std::vector<int> Pings;
-        inline static std::vector<int> Pongs;
-        inline static std::vector<std::size_t> Counts;
-        inline static std::vector<bool> HasEvents;
+        inline static Recorder<int> Pings;
+        inline static Recorder<int> Pongs;
+        inline static Recorder<std::size_t> Counts;
+        inline static Recorder<bool> HasEvents;
 
         static void Reset()
         {
@@ -253,7 +253,7 @@ namespace
     concept ValidWriteDefer = requires { typename Rail::WriteDefer<T>; };
 
     template <typename Port, typename Event>
-    concept CanProduce = requires(Port& port, Event event) { port.Emit(event); };
+    concept CanProduce = requires(Port& port, Event event) { port.Emit(std::move(event)); };
 
     template <typename Port>
     concept CanDispatch = requires(Port& port) { port.Dispatch(); };
@@ -269,11 +269,16 @@ namespace
             DeclTest::Seen::Reset();
         }
 
-        // adds the stations, then rebuilds the stages, which is when the railing is validated
         template <typename... Stations> void Build()
         {
             (network.AddStation<Stations>(), ...);
-            network.GetStages();
+        }
+
+        // the railing is validated on the first tick after stations are added
+        template <typename... Stations> void BuildAndValidate()
+        {
+            Build<Stations...>();
+            network.Tick(0.0);
         }
 
         bool AnyInfoContains(const std::string& text) const
@@ -448,13 +453,13 @@ TEST_F(DeclarationTest, TwoInputsOfTheSameTypeSeeTheSameEvents)
 
 TEST_F(DeclarationTest, ReadWithEarlierWriterPassesValidation)
 {
-    Build<DeclTest::PingWriter, DeclTest::PingReader>();
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingReader>();
     EXPECT_EQ(Validations(), 0);
 }
 
 TEST_F(DeclarationTest, ReadWithoutAnyWriterFailsValidation)
 {
-    Build<DeclTest::PingReader>();
+    BuildAndValidate<DeclTest::PingReader>();
 
     EXPECT_EQ(Validations(), 1);
     EXPECT_TRUE(AnyValidationContains("DeclTest::PingReader"));
@@ -464,7 +469,7 @@ TEST_F(DeclarationTest, ReadWithoutAnyWriterFailsValidation)
 TEST_F(DeclarationTest, ReadWithOnlyALaterWriterIsReported)
 {
     // valid, but the reader only ever sees deferred events, so it is reported as info
-    Build<DeclTest::PingReader, DeclTest::PingWriter>();
+    BuildAndValidate<DeclTest::PingReader, DeclTest::PingWriter>();
 
     EXPECT_EQ(Validations(), 0);
     EXPECT_TRUE(AnyInfoContains("DeclTest::PingReader"));
@@ -472,13 +477,13 @@ TEST_F(DeclarationTest, ReadWithOnlyALaterWriterIsReported)
 
 TEST_F(DeclarationTest, WriterOfADifferentEventDoesNotSatisfyRead)
 {
-    Build<DeclTest::PongWriter, DeclTest::PingReader>();
+    BuildAndValidate<DeclTest::PongWriter, DeclTest::PingReader>();
     EXPECT_EQ(Validations(), 1);
 }
 
 TEST_F(DeclarationTest, EachMissingReadIsReportedSeparately)
 {
-    Build<DeclTest::PingPongReader>();
+    BuildAndValidate<DeclTest::PingPongReader>();
 
     EXPECT_EQ(Validations(), 2);
     EXPECT_TRUE(AnyValidationContains("RailTest::Ping"));
@@ -487,7 +492,7 @@ TEST_F(DeclarationTest, EachMissingReadIsReportedSeparately)
 
 TEST_F(DeclarationTest, OnlyTheMissingReadIsReported)
 {
-    Build<DeclTest::PingWriter, DeclTest::PingPongReader>();
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingPongReader>();
 
     EXPECT_EQ(Validations(), 1);
     EXPECT_TRUE(AnyValidationContains("RailTest::Pong"));
@@ -495,26 +500,26 @@ TEST_F(DeclarationTest, OnlyTheMissingReadIsReported)
 
 TEST_F(DeclarationTest, WritesWithoutReadersPassValidation)
 {
-    Build<DeclTest::PingWriter, DeclTest::PongWriter>();
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PongWriter>();
     EXPECT_EQ(Validations(), 0);
 }
 
 TEST_F(DeclarationTest, StationsWithoutPortsPassValidation)
 {
-    Build<DeclTest::NoPorts>();
+    BuildAndValidate<DeclTest::NoPorts>();
     EXPECT_EQ(Validations(), 0);
 }
 
 TEST_F(DeclarationTest, StationReadingItsOwnWriteNeedsAnotherWriter)
 {
     // validation ignores a station's own ports, so reading your own write is flagged
-    Build<DeclTest::PingSelfLoop>();
+    BuildAndValidate<DeclTest::PingSelfLoop>();
     EXPECT_EQ(Validations(), 1);
 }
 
 TEST_F(DeclarationTest, FailedStationDoesNotCountAsWriter)
 {
-    Build<DeclTest::ThrowingPingWriter, DeclTest::PingReader>();
+    BuildAndValidate<DeclTest::ThrowingPingWriter, DeclTest::PingReader>();
 
     EXPECT_EQ(logs.Count(Rail::LogType::Error), 1);
     EXPECT_EQ(Validations(), 1);
@@ -522,8 +527,8 @@ TEST_F(DeclarationTest, FailedStationDoesNotCountAsWriter)
 
 TEST_F(DeclarationTest, WriterAddedBeforeAnEarlierRebuildSatisfiesRead)
 {
-    Build<DeclTest::PingWriter>();
-    Build<DeclTest::PingReader>();
+    BuildAndValidate<DeclTest::PingWriter>();
+    BuildAndValidate<DeclTest::PingReader>();
 
     EXPECT_EQ(Validations(), 0);
 }
@@ -550,7 +555,7 @@ TEST(PortDeathTest, ProducingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::ProducesInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "used a port before it was added to a network"
+        "Produce called before OnAttach"
     );
 }
 
@@ -559,7 +564,7 @@ TEST(PortDeathTest, DispatchingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::DispatchesInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "used a port before it was added to a network"
+        "Dispatch called before OnAttach"
     );
 }
 
@@ -568,7 +573,7 @@ TEST(PortDeathTest, ObservingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::ObservesInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "used a port before it was added to a network"
+        "Observe called before OnAttach"
     );
 }
 
@@ -577,7 +582,7 @@ TEST(PortDeathTest, CountingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::CountsInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "used a port before it was added to a network"
+        "Count called before OnAttach"
     );
 }
 

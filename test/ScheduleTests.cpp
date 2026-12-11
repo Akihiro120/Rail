@@ -1,165 +1,167 @@
-// Tests for the stage schedule, run on a single thread.
+// Tests for the threaded schedule, through the public API only.
 //
-// - ScheduleLayout: BuildStages puts stations into the expected stages.
-// - ScheduleRebuild: the stages are rebuilt when stations are added, and only then.
-// - StageOrder: SetStageOrder really changes the order stations run in within a stage.
-// - ScheduleProperty: for many random railings, VerifyStages holds and every StageOrder gives identical results.
-//   Running a stage's stations backwards or shuffled is what threads will do, so if these pass, the stages are
-//   safe to run in parallel.
+// - ThreadAffinity: RAIL_MAIN_THREADED() stations always run on the thread that calls Tick; others run on the pool.
+// - ScheduleOrder: stations that conflict keep their insertion order, even when stations run on several threads.
+// - ScheduleProperty: random railings run on the real, threaded scheduler, and every station must see exactly what
+//   a plain single-threaded model of Rail's rules says it would. The model lives in this file and uses no Rail code,
+//   so a scheduling bug can't hide by being wrong in the same way twice.
 
 #include "Rail.h"
 #include "TestHelpers.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <functional>
 #include <gtest/gtest.h>
 #include <memory>
+#include <mutex>
 #include <random>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace RailTest;
 
 namespace
 {
-    using Stages = std::vector<std::vector<std::size_t>>;
-
-    // ---- fixed layouts ----
-
     template <int N>
     struct Ev : public Rail::Event
     {
         int x = 0;
     };
 
-    using Key = Ev<0>;
-    using Move = Ev<1>;
-    using Jump = Ev<2>;
-    using Anim = Ev<3>;
+    // ---- thread affinity ----
 
-    class Input : public Rail::Station
+    // the threads a group of stations ran on; shared between stations, so it is locked
+    struct ThreadLog
     {
-        RAIL_WRITE(m_Key, Key);
-    };
+        void Record(std::thread::id id)
+        {
+            std::lock_guard lock(Mutex);
+            Ids.push_back(id);
+        }
 
-    class Physics : public Rail::Station
-    {
-        RAIL_WRITE(m_Move, Move);
-    };
-
-    class KeyLogger : public Rail::Station
-    {
-        RAIL_READ(m_Key, Key);
-    };
-
-    class KeyHandler : public Rail::Station
-    {
-        RAIL_MODIFY(m_Key, Key);
-        RAIL_WRITE(m_Jump, Jump);
-    };
-
-    class MoveLogger : public Rail::Station
-    {
-        RAIL_READ(m_Move, Move);
-    };
-
-    class Animator : public Rail::Station
-    {
-        RAIL_READ(m_Move, Move);
-        RAIL_READ(m_Jump, Jump);
-        RAIL_WRITE(m_Anim, Anim);
-    };
-
-    class Renderer : public Rail::Station
-    {
-        RAIL_READ(m_Anim, Anim);
-        RAIL_READ(m_Move, Move);
-    };
-
-    class Audio : public Rail::Station
-    {
-        RAIL_READ(m_Jump, Jump);
-    };
-
-    class Spawner : public Rail::Station
-    {
-        RAIL_WRITE(m_Move, Move);
+        std::mutex Mutex;
+        std::vector<std::thread::id> Ids;
     };
 
     template <int Id>
-    class Independent : public Rail::Station
-    {
-    };
-
-    template <int N>
-    class WriterOf : public Rail::Station
-    {
-        RAIL_WRITE(m_Out, Ev<N>);
-    };
-
-    template <int N>
-    class DeferredWriterOf : public Rail::Station
-    {
-        RAIL_WRITE_DEFER(m_Out, Ev<N>);
-    };
-
-    template <int N, int Id = 0>
-    class ReaderOf : public Rail::Station
-    {
-        RAIL_READ(m_In, Ev<N>);
-    };
-
-    template <int N>
-    class ModifierOf : public Rail::Station
-    {
-        RAIL_MODIFY(m_In, Ev<N>);
-    };
-
-    // reads and writes the same type, so it counts as a writer of it
-    template <int N>
-    class ReadWriteOf : public Rail::Station
-    {
-        RAIL_READ(m_In, Ev<N>);
-        RAIL_WRITE(m_Out, Ev<N>);
-    };
-
-    // relays Ev<In> into Ev<Out>
-    template <int In, int Out>
-    class Relay : public Rail::Station
-    {
-        RAIL_READ(m_In, Ev<In>);
-        RAIL_WRITE(m_Out, Ev<Out>);
-    };
-
-    // records the order it ran in
-    template <int Id>
-    class CallRecorder : public Rail::Station
+    class MainThreadStation : public Rail::Station
     {
     public:
-        explicit CallRecorder(std::vector<int>* calls) : m_Calls(calls)
+        RAIL_MAIN_THREADED();
+
+        explicit MainThreadStation(ThreadLog* log) : m_Log(log)
         {
         }
 
         void OnTick(Rail::TickContext) override
         {
-            m_Calls->push_back(Id);
+            m_Log->Record(std::this_thread::get_id());
         }
 
     private:
-        std::vector<int>* m_Calls;
+        ThreadLog* m_Log;
     };
 
-    class ScheduleTest : public ::testing::Test
+    template <int Id>
+    class PoolStation : public Rail::Station
     {
-    protected:
-        LogCapture logs;
-        Rail::Network network;
+    public:
+        explicit PoolStation(ThreadLog* log) : m_Log(log)
+        {
+        }
+
+        void OnTick(Rail::TickContext) override
+        {
+            m_Log->Record(std::this_thread::get_id());
+        }
+
+    private:
+        ThreadLog* m_Log;
     };
 
-    using ScheduleLayout = ScheduleTest;
-    using ScheduleRebuild = ScheduleTest;
-    using StageOrderTest = ScheduleTest;
+    // a main-threaded station that takes part in the event flow
+    class MainThreadRelay : public Rail::Station
+    {
+    public:
+        RAIL_MAIN_THREADED();
+
+        RAIL_READ(m_In, Ev<0>);
+        RAIL_WRITE(m_Out, Ev<1>);
+
+        void OnTick(Rail::TickContext) override
+        {
+            for (const Ev<0>& event : m_In.Observe())
+            {
+                m_Out.Emit(Ev<1>{.x = event.x + 1});
+            }
+        }
+    };
+
+    class Source : public Rail::Station
+    {
+    public:
+        RAIL_WRITE(m_Out, Ev<0>);
+
+        void OnTick(Rail::TickContext tick) override
+        {
+            m_Out.Emit(Ev<0>{.x = static_cast<int>(tick.Tick) * 10});
+        }
+    };
+
+    template <int N>
+    class Sink : public Rail::Station
+    {
+    public:
+        explicit Sink(std::vector<int>* seen) : m_Seen(seen)
+        {
+        }
+
+        RAIL_READ(m_In, Ev<N>);
+
+        void OnTick(Rail::TickContext) override
+        {
+            for (const Ev<N>& event : m_In.Observe())
+            {
+                m_Seen->push_back(event.x);
+            }
+        }
+
+    private:
+        std::vector<int>* m_Seen;
+    };
+
+    // ---- ordering ----
+
+    // appends its id to every event's value, so the final value spells out the order the stations ran in
+    template <int Id>
+    class AppendId : public Rail::Station
+    {
+    public:
+        RAIL_MODIFY(m_Events, Ev<0>);
+
+        void OnTick(Rail::TickContext) override
+        {
+            for (auto event : m_Events.Dispatch())
+            {
+                event.Mutable().x = event->x * 10 + Id;
+            }
+        }
+    };
+
+    class OneEvent : public Rail::Station
+    {
+    public:
+        RAIL_WRITE(m_Out, Ev<0>);
+
+        void OnTick(Rail::TickContext) override
+        {
+            m_Out.Emit(Ev<0>{.x = 0});
+        }
+    };
 
     // ---- random railings ----
 
@@ -179,8 +181,36 @@ namespace
         RandomAccess Access = RandomAccess::Read;
     };
 
-    // a station whose ports are chosen at runtime. each port does something observable with its events, and
-    // everything the station sees goes into its own log, so two runs can be compared exactly
+    using RandomRailing = std::vector<std::vector<PortSpec>>;
+    using Logs = std::vector<std::vector<int>>;
+
+    // what each kind of port does with its events. RandomStation and the model both use these, so they can't drift
+    int LogValue(int type, int x)
+    {
+        return type * 10'000 + x;
+    }
+
+    int Modified(int x, int id)
+    {
+        return (x * 3 + id) % 1'000;
+    }
+
+    bool HandlesAfterModify(int x, int id)
+    {
+        return (x + id) % 3 == 0;
+    }
+
+    int Written(int id, int tick, int k)
+    {
+        return (id * 100 + tick * 10 + k) % 1'000;
+    }
+
+    int WrittenDeferred(int id, int tick)
+    {
+        return (id * 100 + tick * 10 + 5) % 1'000;
+    }
+
+    // a station whose ports are chosen at runtime. everything it sees goes into its own log
     class RandomStation : public Rail::Station
     {
     public:
@@ -188,7 +218,21 @@ namespace
         {
             for (const PortSpec& port : ports)
             {
-                AddPort(port);
+                switch (port.Type)
+                {
+                case 0:
+                    AddPort<0>(port.Access);
+                    break;
+                case 1:
+                    AddPort<1>(port.Access);
+                    break;
+                case 2:
+                    AddPort<2>(port.Access);
+                    break;
+                default:
+                    AddPort<3>(port.Access);
+                    break;
+                }
             }
         }
 
@@ -201,27 +245,8 @@ namespace
         }
 
     private:
-        void AddPort(const PortSpec& port)
-        {
-            switch (port.Type)
-            {
-            case 0:
-                AddTypedPort<0>(port.Access);
-                break;
-            case 1:
-                AddTypedPort<1>(port.Access);
-                break;
-            case 2:
-                AddTypedPort<2>(port.Access);
-                break;
-            default:
-                AddTypedPort<3>(port.Access);
-                break;
-            }
-        }
-
         template <int N>
-        void AddTypedPort(RandomAccess access)
+        void AddPort(RandomAccess access)
         {
             switch (access)
             {
@@ -233,7 +258,7 @@ namespace
                     {
                         for (const Ev<N>& event : port->Observe())
                         {
-                            m_Log->push_back(N * 10'000 + event.x);
+                            m_Log->push_back(LogValue(N, event.x));
                         }
                     }
                 );
@@ -247,9 +272,9 @@ namespace
                     {
                         for (auto event : port->Dispatch())
                         {
-                            m_Log->push_back(N * 10'000 + event->x);
-                            event.Mutable().x = (event->x * 3 + m_Id) % 1'000;
-                            if ((event->x + m_Id) % 3 == 0)
+                            m_Log->push_back(LogValue(N, event->x));
+                            event.Mutable().x = Modified(event->x, m_Id);
+                            if (HandlesAfterModify(event->x, m_Id))
                             {
                                 event.Handle();
                             }
@@ -264,8 +289,8 @@ namespace
                 m_Actions.push_back(
                     [this, port](int tick)
                     {
-                        port->Emit(Ev<N>{.x = (m_Id * 100 + tick * 10) % 1'000});
-                        port->Emit(Ev<N>{.x = (m_Id * 100 + tick * 10 + 1) % 1'000});
+                        port->Emit(Ev<N>{.x = Written(m_Id, tick, 0)});
+                        port->Emit(Ev<N>{.x = Written(m_Id, tick, 1)});
                     }
                 );
                 break;
@@ -276,7 +301,7 @@ namespace
                 m_Actions.push_back(
                     [this, port](int tick)
                     {
-                        port->Emit(Ev<N>{.x = (m_Id * 100 + tick * 10 + 5) % 1'000});
+                        port->Emit(Ev<N>{.x = WrittenDeferred(m_Id, tick)});
                     }
                 );
                 break;
@@ -288,17 +313,15 @@ namespace
         P* Own(std::unique_ptr<P> port)
         {
             P* raw = port.get();
-            m_Ports.push_back(std::move(port));
+            m_OwnedPorts.push_back(std::move(port));
             return raw;
         }
 
         int m_Id;
         std::vector<int>* m_Log;
-        std::vector<std::unique_ptr<Rail::PortBase>> m_Ports;
+        std::vector<std::unique_ptr<Rail::PortBase>> m_OwnedPorts;
         std::vector<std::function<void(int)>> m_Actions;
     };
-
-    using RandomRailing = std::vector<std::vector<PortSpec>>;
 
     RandomRailing MakeRandomRailing(std::uint32_t seed)
     {
@@ -318,33 +341,114 @@ namespace
         return railing;
     }
 
-    struct RunResult
+    // runs the railing on Rail's real, threaded scheduler
+    Logs RunOnRail(const RandomRailing& railing, int ticks)
     {
-        std::vector<std::vector<int>> Logs;
-        bool StagesValid = false;
-        std::size_t StageCount = 0;
-    };
-
-    RunResult RunRailing(const RandomRailing& railing, Rail::StageOrder order, std::uint64_t seed, int ticks)
-    {
-        RunResult result;
-        result.Logs.resize(railing.size());
+        Logs logs(railing.size());
 
         Rail::Network network;
-        network.SetStageOrder(order, seed);
         for (std::size_t i = 0; i < railing.size(); ++i)
         {
-            network.AddStation<RandomStation>(static_cast<int>(i), railing[i], &result.Logs[i]);
+            network.AddStation<RandomStation>(static_cast<int>(i), railing[i], &logs[i]);
         }
-
-        result.StagesValid = network.VerifyStages();
-        result.StageCount = network.GetStages().size();
 
         for (int t = 0; t < ticks; ++t)
         {
             network.Tick(0.0);
         }
-        return result;
+        return logs;
+    }
+
+    // Rail's rules, run one station at a time in insertion order:
+    // - a station sees the committed, unhandled events of the current tick
+    // - Modify changes events in place at once; Handle only takes effect when the station commits
+    // - a station commits once it has run: staged events become current, deferred events wait for the next tick
+    // - at the end of the tick current events are dropped and deferred events become current
+    Logs RunOnModel(const RandomRailing& railing, int ticks)
+    {
+        struct Slot
+        {
+            int X = 0;
+            bool Handled = false;
+            bool PendingHandled = false;
+        };
+
+        struct Batch
+        {
+            std::vector<Slot> Current, Next, Staged, StagedNext;
+        };
+
+        std::array<Batch, RandomEventTypes> batches;
+        Logs logs(railing.size());
+
+        for (int tick = 0; tick < ticks; ++tick)
+        {
+            for (std::size_t i = 0; i < railing.size(); ++i)
+            {
+                int id = static_cast<int>(i);
+
+                for (const PortSpec& port : railing[i])
+                {
+                    Batch& batch = batches[port.Type];
+                    switch (port.Access)
+                    {
+                    case RandomAccess::Read:
+                        for (const Slot& slot : batch.Current)
+                        {
+                            if (!slot.Handled)
+                            {
+                                logs[i].push_back(LogValue(port.Type, slot.X));
+                            }
+                        }
+                        break;
+                    case RandomAccess::Modify:
+                        for (Slot& slot : batch.Current)
+                        {
+                            if (slot.Handled)
+                            {
+                                continue;
+                            }
+                            logs[i].push_back(LogValue(port.Type, slot.X));
+                            slot.X = Modified(slot.X, id);
+                            if (HandlesAfterModify(slot.X, id))
+                            {
+                                slot.PendingHandled = true;
+                            }
+                        }
+                        break;
+                    case RandomAccess::Write:
+                        batch.Staged.push_back({.X = Written(id, tick, 0)});
+                        batch.Staged.push_back({.X = Written(id, tick, 1)});
+                        break;
+                    case RandomAccess::WriteDefer:
+                        batch.StagedNext.push_back({.X = WrittenDeferred(id, tick)});
+                        break;
+                    }
+                }
+
+                // commit; only this station has anything staged or pending, so committing every batch is the same
+                for (Batch& batch : batches)
+                {
+                    for (Slot& slot : batch.Current)
+                    {
+                        slot.Handled |= slot.PendingHandled;
+                        slot.PendingHandled = false;
+                    }
+                    batch.Current.insert(batch.Current.end(), batch.Staged.begin(), batch.Staged.end());
+                    batch.Next.insert(batch.Next.end(), batch.StagedNext.begin(), batch.StagedNext.end());
+                    batch.Staged.clear();
+                    batch.StagedNext.clear();
+                }
+            }
+
+            for (Batch& batch : batches)
+            {
+                batch.Current = std::move(batch.Next);
+                batch.Next.clear();
+            }
+        }
+
+        return logs;
     }
 
     std::string Describe(const RandomRailing& railing)
@@ -364,347 +468,211 @@ namespace
     }
 }
 
-// ---- layout ----
+// ---- thread affinity ----
 
-TEST_F(ScheduleLayout, EmptyNetworkHasNoStages)
+TEST(ThreadAffinity, MainThreadedStationsRunOnTheTickingThread)
 {
-    EXPECT_TRUE(network.GetStages().empty());
-    EXPECT_TRUE(network.VerifyStages());
-    network.Tick(0.0);
-}
-
-TEST_F(ScheduleLayout, IndependentStationsShareTheFirstStage)
-{
-    network.AddStation<Independent<0>>();
-    network.AddStation<Independent<1>>();
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<WriterOf<1>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0, 1, 2, 3}}));
-}
-
-TEST_F(ScheduleLayout, ReaderRunsAfterTheWriterBeforeIt)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<ReaderOf<0>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}}));
-}
-
-TEST_F(ScheduleLayout, WriterAddedAfterAReaderRunsAfterIt)
-{
-    // insertion order is kept: the reader only sees deferred events
-    network.AddStation<ReaderOf<0>>();
-    network.AddStation<WriterOf<0>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}}));
-}
-
-TEST_F(ScheduleLayout, ReadersOfTheSameTypeShareAStage)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<ReaderOf<0, 0>>();
-    network.AddStation<ReaderOf<0, 1>>();
-    network.AddStation<ReaderOf<0, 2>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1, 2, 3}}));
-}
-
-TEST_F(ScheduleLayout, ModifierWaitsForEarlierReaders)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<ReaderOf<0>>();
-    network.AddStation<ModifierOf<0>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}, {2}}));
-}
-
-TEST_F(ScheduleLayout, WritersOfTheSameTypeRunInOrder)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<ReadWriteOf<0>>();
-    network.AddStation<DeferredWriterOf<0>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}, {2}}));
-}
-
-TEST_F(ScheduleLayout, ReadingAndWritingTheSameTypeCountsAsWriting)
-{
-    // ReadWriteOf<0> must not share a stage with the reader, even though both read Ev<0>
-    network.AddStation<ReaderOf<0>>();
-    network.AddStation<ReadWriteOf<0>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}}));
-}
-
-TEST_F(ScheduleLayout, ChainTakesOneStagePerLink)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<Relay<0, 1>>();
-    network.AddStation<Relay<1, 2>>();
-    network.AddStation<Relay<2, 3>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}, {2}, {3}}));
-}
-
-TEST_F(ScheduleLayout, StationWaitsForItsLatestDependency)
-{
-    // the worked example: every station lands one stage after the latest station it conflicts with
-    network.AddStation<Input>();      // #0
-    network.AddStation<Physics>();    // #1
-    network.AddStation<KeyLogger>();  // #2
-    network.AddStation<KeyHandler>(); // #3
-    network.AddStation<MoveLogger>(); // #4
-    network.AddStation<Animator>();   // #5
-    network.AddStation<Renderer>();   // #6
-    network.AddStation<Audio>();      // #7
-    network.AddStation<Spawner>();    // #8
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0, 1}, {2, 4}, {3}, {5, 7}, {6}, {8}}));
-    EXPECT_TRUE(network.VerifyStages());
-}
-
-TEST_F(ScheduleLayout, StagesListStationsInInsertionOrder)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<Independent<0>>();
-    network.AddStation<ReaderOf<0>>();
-    network.AddStation<Independent<1>>();
-
-    for (const auto& stage : network.GetStages())
-    {
-        EXPECT_TRUE(std::ranges::is_sorted(stage));
-    }
-}
-
-TEST_F(ScheduleLayout, StationNamesMatchTheirIndex)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<ReaderOf<0>>();
-
-    ASSERT_EQ(network.GetStationCount(), 2u);
-    EXPECT_NE(network.GetStationName(0).find("WriterOf"), std::string_view::npos);
-    EXPECT_NE(network.GetStationName(1).find("ReaderOf"), std::string_view::npos);
-}
-
-// ---- rebuilding ----
-
-TEST_F(ScheduleRebuild, AddingAStationRebuildsTheStages)
-{
-    network.AddStation<WriterOf<0>>();
-    EXPECT_EQ(network.GetStages(), (Stages{{0}}));
-
-    network.Tick(0.0);
-    network.AddStation<ReaderOf<0>>();
-
-    EXPECT_EQ(network.GetStages(), (Stages{{0}, {1}}));
-    EXPECT_TRUE(network.VerifyStages());
-}
-
-TEST_F(ScheduleRebuild, StationAddedBetweenTicksRunsFromTheNextTick)
-{
-    std::vector<int> calls;
-    network.AddStation<CallRecorder<0>>(&calls);
-    network.Tick(0.0);
-
-    network.AddStation<CallRecorder<1>>(&calls);
-    network.Tick(0.0);
-
-    EXPECT_EQ(calls, (std::vector<int>{0, 0, 1}));
-}
-
-TEST_F(ScheduleRebuild, StagesAreOnlyBuiltOncePerChange)
-{
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<ReaderOf<0>>();
-
-    network.Tick(0.0);
-    int builds = 0;
-    for (const LogEntry& entry : logs.Entries())
-    {
-        builds += entry.Message == "Stage graph built";
-    }
-
-    network.Tick(0.0);
-    network.GetStages();
-    int buildsAfter = 0;
-    for (const LogEntry& entry : logs.Entries())
-    {
-        buildsAfter += entry.Message == "Stage graph built";
-    }
-
-    EXPECT_EQ(builds, 1);
-    EXPECT_EQ(buildsAfter, 1);
-}
-
-TEST_F(ScheduleRebuild, InactiveStationsKeepTheirStage)
-{
-    // deactivates itself on its first tick
-    struct Quitter : Rail::Station
-    {
-        explicit Quitter(std::vector<int>* calls) : m_Calls(calls) {}
-        RAIL_READ(m_In, Ev<0>);
-        void OnTick(Rail::TickContext) override
-        {
-            m_Calls->push_back(1);
-            Deactivate();
-        }
-        std::vector<int>* m_Calls;
-    };
-
-    std::vector<int> calls;
-    network.AddStation<WriterOf<0>>();
-    network.AddStation<Quitter>(&calls);
-    Stages before = network.GetStages();
-
-    network.Tick(0.0);
-    network.Tick(0.0);
-
-    // deactivating does not rebuild; the station keeps its stage and is skipped at runtime
-    EXPECT_EQ(network.GetStages(), before);
-    EXPECT_EQ(calls, (std::vector<int>{1}));
-}
-
-// ---- stage order ----
-
-TEST_F(StageOrderTest, InsertionOrderRunsStationsAsAdded)
-{
-    std::vector<int> calls;
-    network.AddStation<CallRecorder<0>>(&calls);
-    network.AddStation<CallRecorder<1>>(&calls);
-    network.AddStation<CallRecorder<2>>(&calls);
-
-    network.Tick(0.0);
-    EXPECT_EQ(calls, (std::vector<int>{0, 1, 2}));
-}
-
-TEST_F(StageOrderTest, ReversedOrderRunsEachStageBackwards)
-{
-    std::vector<int> calls;
-    network.SetStageOrder(Rail::StageOrder::Reversed);
-    network.AddStation<CallRecorder<0>>(&calls);
-    network.AddStation<CallRecorder<1>>(&calls);
-    network.AddStation<CallRecorder<2>>(&calls);
-
-    network.Tick(0.0);
-    EXPECT_EQ(calls, (std::vector<int>{2, 1, 0}));
-}
-
-TEST_F(StageOrderTest, ShuffledOrderStillRunsEveryStationOnce)
-{
-    std::vector<int> calls;
-    network.SetStageOrder(Rail::StageOrder::Shuffled, 1234);
-    network.AddStation<CallRecorder<0>>(&calls);
-    network.AddStation<CallRecorder<1>>(&calls);
-    network.AddStation<CallRecorder<2>>(&calls);
-    network.AddStation<CallRecorder<3>>(&calls);
+    ThreadLog log;
+    Rail::Network network;
+    network.AddStation<MainThreadStation<0>>(&log);
+    network.AddStation<MainThreadStation<1>>(&log);
 
     for (int i = 0; i < 20; ++i)
     {
         network.Tick(0.0);
     }
 
-    // each tick runs all four, and over 20 ticks the order changes at least once
-    ASSERT_EQ(calls.size(), 80u);
-    bool orderChanged = false;
-    for (std::size_t tick = 1; tick < 20; ++tick)
+    ASSERT_EQ(log.Ids.size(), 40u);
+    for (std::thread::id id : log.Ids)
     {
-        std::vector<int> previous(calls.begin() + (tick - 1) * 4, calls.begin() + tick * 4);
-        std::vector<int> current(calls.begin() + tick * 4, calls.begin() + (tick + 1) * 4);
-        std::ranges::sort(current);
-        EXPECT_EQ(current, (std::vector<int>{0, 1, 2, 3}));
-        orderChanged |= !std::ranges::equal(previous, std::vector<int>(calls.begin() + tick * 4, calls.begin() + (tick + 1) * 4));
+        EXPECT_EQ(id, std::this_thread::get_id());
     }
-    EXPECT_TRUE(orderChanged);
 }
 
-TEST_F(StageOrderTest, OrderNeverCrossesStages)
+TEST(ThreadAffinity, DefaultStationsRunOnThePool)
 {
-    // a writer and its reader are in different stages, so even reversed the writer runs first
+    ThreadLog log;
+    Rail::Network network;
+    network.AddStation<PoolStation<0>>(&log);
+    network.AddStation<PoolStation<1>>(&log);
+    network.AddStation<PoolStation<2>>(&log);
+
+    for (int i = 0; i < 20; ++i)
+    {
+        network.Tick(0.0);
+    }
+
+    ASSERT_EQ(log.Ids.size(), 60u);
+    for (std::thread::id id : log.Ids)
+    {
+        EXPECT_NE(id, std::this_thread::get_id());
+    }
+}
+
+TEST(ThreadAffinity, MainAndPoolStationsShareAStageAndEachRunOnce)
+{
+    ThreadLog mainLog;
+    ThreadLog poolLog;
+    Rail::Network network;
+    network.AddStation<MainThreadStation<0>>(&mainLog);
+    network.AddStation<PoolStation<0>>(&poolLog);
+    network.AddStation<MainThreadStation<1>>(&mainLog);
+    network.AddStation<PoolStation<1>>(&poolLog);
+
+    for (int i = 0; i < 10; ++i)
+    {
+        network.Tick(0.0);
+    }
+
+    EXPECT_EQ(mainLog.Ids.size(), 20u);
+    EXPECT_EQ(poolLog.Ids.size(), 20u);
+    for (std::thread::id id : mainLog.Ids)
+    {
+        EXPECT_EQ(id, std::this_thread::get_id());
+    }
+    for (std::thread::id id : poolLog.Ids)
+    {
+        EXPECT_NE(id, std::this_thread::get_id());
+    }
+}
+
+TEST(ThreadAffinity, MainThreadedStationsTakePartInTheEventFlow)
+{
+    // pool -> main thread -> pool, across three stages
     std::vector<int> seen;
-    network.SetStageOrder(Rail::StageOrder::Reversed);
+    Rail::Network network;
+    network.AddStation<Source>();
+    network.AddStation<MainThreadRelay>();
+    network.AddStation<Sink<1>>(&seen);
 
-    struct Writer : Rail::Station
+    for (int i = 0; i < 3; ++i)
     {
-        RAIL_WRITE(m_Out, Ev<0>);
-        void OnTick(Rail::TickContext) override { m_Out.Emit(Ev<0>{.x = 7}); }
-    };
-    struct Reader : Rail::Station
-    {
-        explicit Reader(std::vector<int>* seen) : m_Seen(seen) {}
-        RAIL_READ(m_In, Ev<0>);
-        void OnTick(Rail::TickContext) override
-        {
-            for (const Ev<0>& event : m_In.Observe())
-            {
-                m_Seen->push_back(event.x);
-            }
-        }
-        std::vector<int>* m_Seen;
-    };
+        network.Tick(0.0);
+    }
 
-    network.AddStation<Writer>();
-    network.AddStation<Reader>(&seen);
-    network.Tick(0.0);
-
-    EXPECT_EQ(seen, (std::vector<int>{7}));
+    EXPECT_EQ(seen, (std::vector<int>{1, 11, 21}));
 }
 
-// ---- property: random railings ----
-
-TEST(ScheduleProperty, RandomRailingsHaveValidStages)
+TEST(ThreadAffinity, MainThreadIsDeclaredOnTheType)
 {
-    for (std::uint32_t seed = 0; seed < 300; ++seed)
-    {
-        RandomRailing railing = MakeRandomRailing(seed);
-        RunResult result = RunRailing(railing, Rail::StageOrder::Insertion, 0, 1);
+    static_assert(Rail::IsMainThreaded<MainThreadStation<0>>);
+    static_assert(!Rail::IsMainThreaded<PoolStation<0>>);
+}
 
-        ASSERT_TRUE(result.StagesValid) << "seed " << seed << "\n" << Describe(railing);
-        ASSERT_LE(result.StageCount, railing.size()) << "seed " << seed;
+// ---- ordering ----
+
+TEST(ScheduleOrder, ConflictingStationsRunInInsertionOrder)
+{
+    // every AppendId modifies Ev<0>, so they conflict and must run one after another in the order they were added
+    for (int run = 0; run < 50; ++run)
+    {
+        std::vector<int> seen;
+        Rail::Network network;
+        network.AddStation<OneEvent>();
+        network.AddStation<AppendId<1>>();
+        network.AddStation<AppendId<2>>();
+        network.AddStation<AppendId<3>>();
+        network.AddStation<AppendId<4>>();
+        network.AddStation<Sink<0>>(&seen);
+        network.Tick(0.0);
+
+        ASSERT_EQ(seen, (std::vector<int>{1234})) << "run " << run;
     }
 }
 
-TEST(ScheduleProperty, StageOrderNeverChangesResults)
+TEST(ScheduleOrder, IndependentStationsEachRunOncePerTick)
 {
-    // running the stations of a stage backwards or shuffled must give exactly the same events to every station.
-    // this is what threads will do, so a failure here is a race waiting to happen
+    // stations that share nothing may run in any order, but each runs exactly once per tick
+    ThreadLog log;
+    Rail::Network network;
+    network.AddStation<PoolStation<0>>(&log);
+    network.AddStation<PoolStation<1>>(&log);
+    network.AddStation<PoolStation<2>>(&log);
+    network.AddStation<PoolStation<3>>(&log);
+
+    for (int i = 0; i < 25; ++i)
+    {
+        network.Tick(0.0);
+    }
+
+    EXPECT_EQ(log.Ids.size(), 100u);
+}
+
+// ---- property: random railings against the model ----
+
+TEST(ScheduleProperty, ModelMatchesHandWrittenExpectations)
+{
+    // guards the model itself: writer -> modifier -> reader, one tick
+    RandomRailing railing = {
+        {{.Type = 0, .Access = RandomAccess::Write}},
+        {{.Type = 0, .Access = RandomAccess::Modify}},
+        {{.Type = 0, .Access = RandomAccess::Read}},
+    };
+    Logs logs = RunOnModel(railing, 1);
+
+    // the writer (id 0) emits 0 and 1 on tick 0
+    EXPECT_TRUE(logs[0].empty());
+    EXPECT_EQ(logs[1], (std::vector<int>{0, 1}));
+
+    // the modifier (id 1) turns 0 -> 1 and 1 -> 4; (1 + 1) % 3 != 0 and (4 + 1) % 3 != 0, so neither is handled
+    EXPECT_EQ(logs[2], (std::vector<int>{1, 4}));
+}
+
+TEST(ScheduleProperty, ThreadedRailMatchesTheModel)
+{
     constexpr int Ticks = 6;
 
     for (std::uint32_t seed = 0; seed < 300; ++seed)
     {
         RandomRailing railing = MakeRandomRailing(seed);
-        RunResult expected = RunRailing(railing, Rail::StageOrder::Insertion, 0, Ticks);
+        Logs expected = RunOnModel(railing, Ticks);
 
-        RunResult reversed = RunRailing(railing, Rail::StageOrder::Reversed, 0, Ticks);
-        ASSERT_EQ(reversed.Logs, expected.Logs) << "Reversed differs, seed " << seed << "\n" << Describe(railing);
-
-        for (std::uint64_t shuffle = 0; shuffle < 5; ++shuffle)
+        // several runs, since a race may only show up some of the time
+        for (int run = 0; run < 3; ++run)
         {
-            RunResult shuffled = RunRailing(railing, Rail::StageOrder::Shuffled, shuffle, Ticks);
-            ASSERT_EQ(shuffled.Logs, expected.Logs)
-                << "Shuffled(" << shuffle << ") differs, seed " << seed << "\n" << Describe(railing);
+            ASSERT_EQ(RunOnRail(railing, Ticks), expected)
+                << "seed " << seed << ", run " << run << ", railing:\n"
+                << Describe(railing);
         }
     }
 }
 
 TEST(ScheduleProperty, RandomRailingsActuallyExerciseTheSchedule)
 {
-    // guards the property tests above: they only mean something if the railings share stages and see events
-    int sharedStages = 0;
+    // guards the test above: it only means something if stations see events and there is work to run in parallel
     int stationsThatSawEvents = 0;
+    int railingsWithIndependentStations = 0;
 
     for (std::uint32_t seed = 0; seed < 300; ++seed)
     {
         RandomRailing railing = MakeRandomRailing(seed);
-        RunResult result = RunRailing(railing, Rail::StageOrder::Insertion, 0, 3);
-
-        sharedStages += result.StageCount < railing.size();
-        for (const auto& log : result.Logs)
+        Logs logs = RunOnModel(railing, 3);
+        for (const auto& log : logs)
         {
             stationsThatSawEvents += !log.empty();
         }
+
+        // two stations whose event types don't overlap can share a stage
+        bool independent = false;
+        for (std::size_t i = 0; i < railing.size() && !independent; ++i)
+        {
+            for (std::size_t j = 0; j < i && !independent; ++j)
+            {
+                std::set<int> a, b;
+                for (const PortSpec& p : railing[i])
+                {
+                    a.insert(p.Type);
+                }
+                for (const PortSpec& p : railing[j])
+                {
+                    b.insert(p.Type);
+                }
+                independent = std::ranges::none_of(a, [&](int t) { return b.contains(t); });
+            }
+        }
+        railingsWithIndependentStations += independent;
     }
 
-    EXPECT_GT(sharedStages, 100);
     EXPECT_GT(stationsThatSawEvents, 300);
+    EXPECT_GT(railingsWithIndependentStations, 200);
 }

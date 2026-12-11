@@ -1,5 +1,7 @@
 #include "Rail.h"
 #include "TestHelpers.h"
+#include <algorithm>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -16,7 +18,7 @@ namespace
     // shared state the test stations write to, reset before every test
     struct Observed
     {
-        inline static std::vector<Recorded> Contexts;
+        inline static Recorder<Recorded> Contexts;
 
         static void Reset()
         {
@@ -141,18 +143,21 @@ TEST_F(TickContextTest, TickKeepsCountingWhileStationIsInactive)
     network.AddStation<Pausing>();
     network.AddStation<StationA>();
 
-    // tick 0: Pausing ticks and deactivates, ticks 1-2: only A ticks
+    // tick 0: Pausing ticks and deactivates, ticks 1-2: only A ticks.
+    // the two share nothing and may run in either order, so look at each station's ticks separately
     network.Tick(0.0);
     network.Tick(0.0);
     network.Tick(0.0);
 
-    ASSERT_EQ(Observed::Contexts.size(), 4u);
-    EXPECT_EQ(Observed::Contexts[0].Station, 'P');
-    EXPECT_EQ(Observed::Contexts[0].Context.Tick, 0u);
-    EXPECT_EQ(Observed::Contexts[1].Station, 'A');
-    EXPECT_EQ(Observed::Contexts[1].Context.Tick, 0u);
-    EXPECT_EQ(Observed::Contexts[2].Context.Tick, 1u);
-    EXPECT_EQ(Observed::Contexts[3].Context.Tick, 2u);
+    std::vector<std::uint64_t> pausing, a;
+    for (const Recorded& recorded : Observed::Contexts)
+    {
+        (recorded.Station == 'P' ? pausing : a).push_back(recorded.Context.Tick);
+    }
+    std::ranges::sort(a);
+
+    EXPECT_EQ(pausing, (std::vector<std::uint64_t>{0}));
+    EXPECT_EQ(a, (std::vector<std::uint64_t>{0, 1, 2}));
 }
 
 TEST_F(TickContextTest, DeltaTimeIsPassedThrough)

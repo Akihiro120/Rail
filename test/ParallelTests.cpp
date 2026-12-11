@@ -7,9 +7,7 @@
 // - ParallelCorrectness: results must match the sequential order exactly. These pass with a sequential
 //   Tick, and must keep passing once stations run in parallel.
 // - ParallelSafety: dependent stations must never overlap in time.
-// - ParallelSchedule: independent stations must actually overlap. These cannot pass until Tick runs
-//   stations in parallel, so they are DISABLED_ for now; run them with --gtest_also_run_disabled_tests,
-//   and remove the prefix once the scheduler lands.
+// - ParallelSchedule: independent stations must actually overlap, now that Tick runs them on the thread pool.
 //
 // Every station writes only to state it owns (passed in through its constructor), so the tests
 // themselves are race free and can be run under -fsanitize=thread (RAIL_ENABLE_TSAN).
@@ -505,7 +503,7 @@ TEST_F(ParallelSafety, WritersOfTheSameTypeNeverOverlap)
 
 // ---- schedule: independent stations must actually run in parallel ----
 
-TEST_F(ParallelSchedule, DISABLED_IndependentStationsRunConcurrently)
+TEST_F(ParallelSchedule, IndependentStationsRunConcurrently)
 {
     // each station waits for the other; run one after another, the first one times out
     Rendezvous rendezvous(2);
@@ -519,7 +517,7 @@ TEST_F(ParallelSchedule, DISABLED_IndependentStationsRunConcurrently)
     EXPECT_TRUE(met1);
 }
 
-TEST_F(ParallelSchedule, DISABLED_IndependentWritersRunConcurrently)
+TEST_F(ParallelSchedule, IndependentWritersRunConcurrently)
 {
     // writers of different types share nothing, so their trackers must see them overlap
     OverlapTracker tracker;
