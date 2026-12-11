@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -61,6 +62,54 @@ namespace DeclTest
     public:
         Rail::Read<Ping> m_PingIn{this};
         Rail::Write<Ping> m_PingOut{this};
+    };
+
+    class PingDeferredWriter : public Rail::Station
+    {
+    public:
+        Rail::WriteDefer<Ping> m_PingOut{this};
+    };
+
+    class PingModifier : public Rail::Station
+    {
+    public:
+        Rail::Modify<Ping> m_PingIn{this};
+    };
+
+    // reads its own deferred pings, which it sees on the next tick
+    class PingDeferredSelfLoop : public Rail::Station
+    {
+    public:
+        Rail::Read<Ping> m_PingIn{this};
+        Rail::WriteDefer<Ping> m_PingOut{this};
+    };
+
+    // two reading ports of the same type
+    class PingReadAndModify : public Rail::Station
+    {
+    public:
+        Rail::Read<Ping> m_PingView{this};
+        Rail::Modify<Ping> m_PingIn{this};
+    };
+
+    // two writing ports of the same type
+    class PingWriteAndDefer : public Rail::Station
+    {
+    public:
+        Rail::Write<Ping> m_PingOut{this};
+        Rail::WriteDefer<Ping> m_PingNext{this};
+    };
+
+    class ExitWriter : public Rail::Station
+    {
+    public:
+        Rail::Write<Rail::NetworkEvents::Exit> m_ExitOut{this};
+    };
+
+    class ExitModifier : public Rail::Station
+    {
+    public:
+        Rail::Modify<Rail::NetworkEvents::Exit> m_ExitIn{this};
     };
 
     class NoPorts : public Rail::Station
@@ -281,16 +330,31 @@ namespace
             network.Tick(0.0);
         }
 
-        bool AnyInfoContains(const std::string& text) const
+        // number of messages of a type that contain all of the given text
+        int CountContaining(Rail::LogType type, std::initializer_list<std::string> texts) const
         {
+            int count = 0;
             for (const LogEntry& entry : logs.Entries())
             {
-                if (entry.Type == Rail::LogType::Info && entry.Message.find(text) != std::string::npos)
+                bool matches = entry.Type == type;
+                for (const std::string& text : texts)
                 {
-                    return true;
+                    matches = matches && entry.Message.find(text) != std::string::npos;
                 }
+                count += matches;
             }
-            return false;
+            return count;
+        }
+
+        int Warnings() const
+        {
+            return logs.Count(Rail::LogType::Warn);
+        }
+
+        // the info Validate gives for a write nothing reads
+        int UnreadWrites() const
+        {
+            return CountContaining(Rail::LogType::Info, {"no other station reads it"});
         }
 
         int Validations() const
@@ -386,7 +450,7 @@ TEST(Ports, PortsDeclareTheirAccess)
     EXPECT_EQ(probe.read.Access, Rail::PortAccess::Read);
     EXPECT_EQ(probe.modify.Access, Rail::PortAccess::Modify);
     EXPECT_EQ(probe.write.Access, Rail::PortAccess::Write);
-    EXPECT_EQ(probe.writeDefer.Access, Rail::PortAccess::Write);
+    EXPECT_EQ(probe.writeDefer.Access, Rail::PortAccess::WriteDefer);
     EXPECT_EQ(probe.read.EventType, std::type_index(typeid(Ping)));
     EXPECT_EQ(probe.read.EventName, "RailTest::Ping");
 }
@@ -466,13 +530,79 @@ TEST_F(DeclarationTest, ReadWithoutAnyWriterFailsValidation)
     EXPECT_TRUE(AnyValidationContains("RailTest::Ping"));
 }
 
-TEST_F(DeclarationTest, ReadWithOnlyALaterWriterIsReported)
+TEST_F(DeclarationTest, ReadBeforeAPlainWriterWarns)
 {
-    // valid, but the reader only ever sees deferred events, so it is reported as info
+    // valid, but the writer's events are cleared before the reader runs again, so the reader never sees them
     BuildAndValidate<DeclTest::PingReader, DeclTest::PingWriter>();
 
     EXPECT_EQ(Validations(), 0);
-    EXPECT_TRUE(AnyInfoContains("DeclTest::PingReader"));
+    EXPECT_EQ(Warnings(), 1);
+
+    // the message names both stations and where they are, and how to fix it
+    EXPECT_EQ(
+        CountContaining(
+            Rail::LogType::Warn,
+            {"DeclTest::PingReader (#0)", "DeclTest::PingWriter (#1)", "RailTest::Ping", "RAIL_WRITE_DEFER"}
+        ),
+        1
+    );
+}
+
+TEST_F(DeclarationTest, ModifyBeforeAPlainWriterWarns)
+{
+    BuildAndValidate<DeclTest::PingModifier, DeclTest::PingWriter>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(CountContaining(Rail::LogType::Warn, {"DeclTest::PingModifier (#0)", "DeclTest::PingWriter (#1)"}), 1);
+}
+
+TEST_F(DeclarationTest, EachLaterWriterWarnsSeparately)
+{
+    BuildAndValidate<DeclTest::PingReader, DeclTest::PingWriter, DeclTest::PingWriter>();
+
+    EXPECT_EQ(Warnings(), 2);
+    EXPECT_EQ(CountContaining(Rail::LogType::Warn, {"(#1)"}), 1);
+    EXPECT_EQ(CountContaining(Rail::LogType::Warn, {"(#2)"}), 1);
+}
+
+TEST_F(DeclarationTest, OnlyWritersAfterTheReaderWarn)
+{
+    // the first writer is fine; only the one added after the reader is reported
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingReader, DeclTest::PingWriter>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(Warnings(), 1);
+    EXPECT_EQ(CountContaining(Rail::LogType::Warn, {"DeclTest::PingReader (#1)", "(#2)"}), 1);
+}
+
+TEST_F(DeclarationTest, DeferredWriterAfterTheReaderIsFine)
+{
+    // deferred events reach every station next tick, so this is the intended way to send events backwards
+    BuildAndValidate<DeclTest::PingReader, DeclTest::PingDeferredWriter>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(Warnings(), 0);
+}
+
+TEST_F(DeclarationTest, DeferredWriterBeforeTheReaderIsFine)
+{
+    BuildAndValidate<DeclTest::PingDeferredWriter, DeclTest::PingReader>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(Warnings(), 0);
+}
+
+TEST_F(DeclarationTest, ReadAndModifyOfTheSameTypeAreReportedOnce)
+{
+    // two reading ports of one type in one station give one message, not two
+    BuildAndValidate<DeclTest::PingReadAndModify, DeclTest::PingWriter>();
+    EXPECT_EQ(Warnings(), 1);
+}
+
+TEST_F(DeclarationTest, ReadAndModifyWithoutAWriterFailOnce)
+{
+    BuildAndValidate<DeclTest::PingReadAndModify>();
+    EXPECT_EQ(Validations(), 1);
 }
 
 TEST_F(DeclarationTest, WriterOfADifferentEventDoesNotSatisfyRead)
@@ -512,9 +642,89 @@ TEST_F(DeclarationTest, StationsWithoutPortsPassValidation)
 
 TEST_F(DeclarationTest, StationReadingItsOwnWriteNeedsAnotherWriter)
 {
-    // validation ignores a station's own ports, so reading your own write is flagged
+    // a station's own events are committed after it runs and cleared before it runs again, so it never sees them
     BuildAndValidate<DeclTest::PingSelfLoop>();
     EXPECT_EQ(Validations(), 1);
+}
+
+TEST_F(DeclarationTest, StationReadingItsOwnDeferredWriteIsValid)
+{
+    // deferred events arrive next tick, so a station does see its own
+    BuildAndValidate<DeclTest::PingDeferredSelfLoop>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(Warnings(), 0);
+}
+
+TEST_F(DeclarationTest, DeferredWriterSatisfiesRead)
+{
+    BuildAndValidate<DeclTest::PingDeferredWriter, DeclTest::PingPongReader>();
+
+    // only Pong is missing
+    EXPECT_EQ(Validations(), 1);
+    EXPECT_EQ(CountContaining(Rail::LogType::Validation, {"RailTest::Pong"}), 1);
+}
+
+// ---- writes nothing reads ----
+
+TEST_F(DeclarationTest, WriteWithoutReadersIsReportedAsInfo)
+{
+    BuildAndValidate<DeclTest::PingWriter>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(Warnings(), 0);
+    EXPECT_EQ(CountContaining(Rail::LogType::Info, {"DeclTest::PingWriter (#0)", "RailTest::Ping"}), 1);
+}
+
+TEST_F(DeclarationTest, DeferredWriteWithoutReadersIsReportedAsInfo)
+{
+    BuildAndValidate<DeclTest::PingDeferredWriter>();
+    EXPECT_EQ(UnreadWrites(), 1);
+}
+
+TEST_F(DeclarationTest, WriteWithAReaderIsNotReported)
+{
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingReader>();
+    EXPECT_EQ(UnreadWrites(), 0);
+}
+
+TEST_F(DeclarationTest, WriteReadByAnEarlierModifierIsNotReported)
+{
+    // the modifier still warns about the order, but the write does have a reader
+    BuildAndValidate<DeclTest::PingModifier, DeclTest::PingWriter>();
+    EXPECT_EQ(UnreadWrites(), 0);
+}
+
+TEST_F(DeclarationTest, WriteAndDeferOfTheSameTypeAreReportedOnce)
+{
+    BuildAndValidate<DeclTest::PingWriteAndDefer>();
+    EXPECT_EQ(UnreadWrites(), 1);
+}
+
+TEST_F(DeclarationTest, ReadingYourOwnWriteDoesNotCountAsAReader)
+{
+    BuildAndValidate<DeclTest::PingDeferredSelfLoop>();
+    EXPECT_EQ(UnreadWrites(), 1);
+}
+
+// ---- exit events ----
+
+TEST_F(DeclarationTest, ExitWriterIsNotReportedAsUnread)
+{
+    // the network reads exit events itself
+    BuildAndValidate<DeclTest::ExitWriter>();
+
+    EXPECT_EQ(UnreadWrites(), 0);
+    EXPECT_EQ(Warnings(), 0);
+}
+
+TEST_F(DeclarationTest, ModifyingExitWarns)
+{
+    // handling an exit event would stop the network from exiting
+    BuildAndValidate<DeclTest::ExitWriter, DeclTest::ExitModifier>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(CountContaining(Rail::LogType::Warn, {"DeclTest::ExitModifier (#1)", "Rail::NetworkEvents::Exit"}), 1);
 }
 
 TEST_F(DeclarationTest, FailedStationDoesNotCountAsWriter)
