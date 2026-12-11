@@ -65,7 +65,7 @@ namespace Rail
 
         std::string_view m_Name;
         bool m_Active = true;
-        EventStore* m_EventStore;
+        EventStore* m_EventStore = nullptr;
 
         std::vector<PortBase*> m_Ports;
         std::vector<IEventBatch*> m_CommitList;
