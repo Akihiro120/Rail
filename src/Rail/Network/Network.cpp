@@ -8,6 +8,8 @@ namespace Rail
 {
     Network::Network()
     {
+        // create the batch on construction
+        m_EventStore.GetOrCreateBatch<NetworkEvents::Exit>();
     }
 
     Network::~Network()
@@ -47,8 +49,8 @@ namespace Rail
             {
                 if (m_Stations[stationId]->IsActive())
                 {
-                    // run it on the main thread
-                    if (m_Stations[stationId]->m_MainThreaded)
+                    // PERF: Run stages with a single station on the main thread
+                    auto func = [this, dt, stationId]()
                     {
                         m_Stations[stationId]->OnTick(
                             TickContext{
@@ -57,23 +59,16 @@ namespace Rail
                             }
                         );
                         this->m_Stations[stationId]->CommitChanges();
+                    };
+                    // run it on the main thread
+                    if (m_Stations[stationId]->m_MainThreaded || stage.size() <= 1)
+                    {
+                        func();
                     }
                     else
                     {
                         // thread it
-                        m_ThreadPool.QueueWork(
-                            [this, stationId, dt]()
-                            {
-                                this->m_Stations[stationId]->OnTick(
-                                    TickContext{
-                                        .Tick = m_NetworkTick,
-                                        .DeltaTime = dt,
-                                    }
-                                );
-
-                                this->m_Stations[stationId]->CommitChanges();
-                            }
-                        );
+                        m_ThreadPool.QueueWork(func);
                     }
                 }
             }
@@ -173,7 +168,10 @@ namespace Rail
                     if (!read)
                     {
                         RAIL_INFO(
-                            "{0} (#{1}) writes {2}, but no other station reads it", crntStation.GetName(), i, port.EventName
+                            "{0} (#{1}) writes {2}, but no other station reads it",
+                            crntStation.GetName(),
+                            i,
+                            port.EventName
                         );
                     }
 
