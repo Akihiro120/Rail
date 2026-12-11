@@ -29,24 +29,33 @@ namespace Rail
             {
                 station = std::make_unique<T>(std::forward<Args>(args)...);
 
-                // run OnAttach for newly added stations
-                station->m_EventStore = &m_EventStore;
-                station->m_Name = Detail::TypeName<T>();
-
-                if constexpr (IsMainThreaded<T>)
+                try
                 {
-                    RAIL_LOG("{} is now main threaded", station->m_Name);
-                    station->m_MainThreaded = true;
-                }
+                    // run OnAttach for newly added stations
+                    station->m_EventStore = &m_EventStore;
+                    station->m_Name = Detail::TypeName<T>();
 
-                for (auto& port : station->m_Ports)
+                    if constexpr (IsMainThreaded<T>)
+                    {
+                        RAIL_LOG("{} is now main threaded", station->m_Name);
+                        station->m_MainThreaded = true;
+                    }
+
+                    for (auto& port : station->m_Ports)
+                    {
+                        port->Bind();
+                    }
+
+                    station->CreateAccessMap();
+                    station->OnAttach();
+                    station->CommitChanges();
+                }
+                catch (std::exception& e)
                 {
-                    port->Bind();
+                    // We failed to create and attach the station, discard all staged at this point
+                    station->RollbackChanges();
+                    RAIL_ERROR("{}", e.what());
                 }
-
-                station->CreateAccessMap();
-                station->OnAttach();
-                station->CommitChanges();
 
                 // add station to railing
                 m_Stations.push_back(std::move(station));
@@ -56,8 +65,6 @@ namespace Rail
             }
             catch (std::exception& e)
             {
-                // We failed to create and attach the station, discard all staged at this point
-                station->RollbackChanges();
                 RAIL_ERROR("{}", e.what());
             }
         }
