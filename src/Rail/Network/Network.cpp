@@ -2,6 +2,7 @@
 #include "NetworkEvents.h"
 #include "Rail/Station/Station.h"
 #include <ranges>
+#include <typeindex>
 
 namespace Rail
 {
@@ -111,64 +112,140 @@ namespace Rail
 
     void Network::Validate()
     {
-        // for each station, check its read/modify parts and see if any stations before or after write it
+        const std::type_index exitType = typeid(NetworkEvents::Exit);
+
+        // for each station, check every event type it uses against the other stations
         for (int i = 0; i < m_Stations.size(); i++)
         {
             const Station& crntStation = *m_Stations[i];
 
-            // for all its reads/modifies
-            for (auto& port : crntStation.m_Ports)
+            for (int p = 0; p < crntStation.m_Ports.size(); p++)
             {
-                // we dont check its writes
-                if (port->Access == PortAccess::Write)
+                const PortBase& port = *crntStation.m_Ports[p];
+                bool isWriter = port.Access == PortAccess::Write || port.Access == PortAccess::WriteDefer;
+
+                // a station can have several ports of the same type, so only check each type once per side
+                bool alreadyChecked = false;
+                for (int q = 0; q < p; q++)
+                {
+                    const PortBase& earlierPort = *crntStation.m_Ports[q];
+                    bool earlierIsWriter =
+                        earlierPort.Access == PortAccess::Write || earlierPort.Access == PortAccess::WriteDefer;
+
+                    if (earlierPort.EventType == port.EventType && earlierIsWriter == isWriter)
+                    {
+                        alreadyChecked = true;
+                    }
+                }
+
+                if (alreadyChecked)
                 {
                     continue;
                 }
 
-                // compare to all other stations
-                bool writtenBefore = false;
-                bool writtenAfter = false;
-                for (int j = 0; j < m_Stations.size(); j++)
+                if (isWriter)
                 {
-                    // skip identical stations
-                    if (i == j)
+                    // the network reads exit events itself
+                    if (port.EventType == exitType)
                     {
                         continue;
                     }
 
-                    const Station& otherStation = *m_Stations[j];
-
-                    // check the other stations ports, and which direction the write is coming from
-                    for (auto& otherPort : otherStation.m_Ports)
+                    // check that some other station reads or modifies what this station writes
+                    bool read = false;
+                    for (int j = 0; j < m_Stations.size(); j++)
                     {
-                        // check if the access of the other is Write, then check whether the event matches
-                        // then check if the station is before or after the crnt.
-                        if (otherPort->Access == PortAccess::Write && otherPort->EventType == port->EventType)
+                        if (i == j)
                         {
-                            if (j < i)
+                            continue;
+                        }
+
+                        for (auto& otherPort : m_Stations[j]->m_Ports)
+                        {
+                            if (otherPort->EventType == port.EventType &&
+                                (otherPort->Access == PortAccess::Read || otherPort->Access == PortAccess::Modify))
                             {
-                                writtenBefore = true;
-                            }
-                            else
-                            {
-                                writtenAfter = true;
+                                read = true;
                             }
                         }
                     }
+
+                    if (!read)
+                    {
+                        RAIL_INFO(
+                            "{0} (#{1}) writes {2}, but no other station reads it", crntStation.GetName(), i, port.EventName
+                        );
+                    }
+
+                    continue;
                 }
 
-                // declare validation or inform user of status
-                // if no station emits the event
-                if (!writtenAfter && !writtenBefore)
+                // check that something writes what this station reads or modifies
+                bool written = false;
+                for (int j = 0; j < m_Stations.size(); j++)
                 {
-                    RAIL_VALIDATION("{} reads {}, but no station emits it", crntStation.GetName(), port->EventName);
+                    const Station& otherStation = *m_Stations[j];
+
+                    bool writes = false;
+                    bool writesDeferred = false;
+                    for (auto& otherPort : otherStation.m_Ports)
+                    {
+                        if (otherPort->EventType != port.EventType)
+                        {
+                            continue;
+                        }
+
+                        if (otherPort->Access == PortAccess::Write)
+                        {
+                            writes = true;
+                        }
+                        else if (otherPort->Access == PortAccess::WriteDefer)
+                        {
+                            writesDeferred = true;
+                        }
+                    }
+
+                    // a station only sees its own events if they are deferred, its other events are committed after
+                    // it runs and cleared before it runs again
+                    if (i == j)
+                    {
+                        written |= writesDeferred;
+                        continue;
+                    }
+
+                    written |= writes || writesDeferred;
+
+                    // events written this tick by a later station are cleared before this station runs again.
+                    // deferred events reach every station next tick, so those are fine wherever the writer is
+                    if (writes && j > i)
+                    {
+                        RAIL_WARN(
+                            "{0} (#{1}) reads {2}, but {3} (#{4}) writes it later, so {0} never sees those events. "
+                            "Add {0} after {3}, or use RAIL_WRITE_DEFER in {3}",
+                            crntStation.GetName(),
+                            i,
+                            port.EventName,
+                            otherStation.GetName(),
+                            j
+                        );
+                    }
                 }
-                else if (writtenAfter)
+
+                if (!written)
                 {
-                    RAIL_INFO(
-                        "{0} is written after {1}, {1} will only see deferred version of {0}",
-                        port->EventName,
-                        crntStation.GetName()
+                    RAIL_VALIDATION(
+                        "{0} (#{1}) reads {2}, but no other station writes it", crntStation.GetName(), i, port.EventName
+                    );
+                }
+
+                // the network only exits on exit events that no station has handled
+                if (port.Access == PortAccess::Modify && port.EventType == exitType)
+                {
+                    RAIL_WARN(
+                        "{0} (#{1}) modifies {2}, handling it stops the network from exiting",
+                        crntStation.GetName(),
+                        i,
+                        port.EventName
                     );
                 }
             }
