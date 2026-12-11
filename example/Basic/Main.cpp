@@ -9,27 +9,27 @@ struct Ping : public Rail::Event
 class Producer : public Rail::Station
 {
 public:
-    Rail::Output<Ping> m_PingOut{this};
+    Rail::Write<Ping> m_PingOut{this};
 
     virtual void OnAttach() override
     {
+        // copy an existing event in
         Ping ping = {
             .x = 32,
         };
+        m_PingOut.Emit(Ping(ping));
 
-        m_PingOut.Produce(Rail::CreateTicket(ping));
-
+        // move an existing event in
         Ping ping2 = {
             .x = 19,
         };
-        m_PingOut.Produce(Rail::CreateTicket(std::move(ping2)));
+        m_PingOut.Emit(std::move(ping2));
 
-        m_PingOut.Produce(
-            Rail::CreateTicket(
-                Ping{
-                    .x = 16,
-                }
-            )
+        // construct the event in place
+        m_PingOut.Emit(
+            Ping{
+                .x = 16,
+            }
         );
     }
 };
@@ -37,7 +37,7 @@ public:
 class Doubler : public Rail::Station
 {
 public:
-    Rail::InOut<Ping> m_PingIn{this};
+    Rail::Modify<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
@@ -52,7 +52,7 @@ public:
 class Reader : public Rail::Station
 {
 public:
-    Rail::InOut<Ping> m_PingIn{this};
+    Rail::Modify<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
@@ -67,12 +67,12 @@ public:
 class Validator : public Rail::Station
 {
 public:
-    Rail::Input<Ping> m_PingIn{this};
+    Rail::Read<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
         // read only: Reader already handled every Ping, so there is nothing left to observe
-        if (m_PingIn.HasEvents())
+        if (m_PingIn.Any())
         {
             RAIL_ERROR("Ping is available?");
         }

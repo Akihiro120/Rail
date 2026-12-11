@@ -11,7 +11,7 @@ struct PressedKeyEvent : public Rail::Event
 class GLFWStation : public Rail::Station
 {
 public:
-    Rail::Output<PressedKeyEvent> m_KeyEvents{this};
+    Rail::Write<PressedKeyEvent> m_KeyEvents{this};
 
     GLFWStation(int width, int height)
     {
@@ -32,12 +32,10 @@ public:
                 {
                     if (action == GLFW_PRESS)
                     {
-                        station->m_KeyEvents.Produce(
-                            Rail::CreateTicket(
-                                PressedKeyEvent{
-                                    .Key = key,
-                                }
-                            )
+                        station->m_KeyEvents.Emit(
+                            PressedKeyEvent{
+                                .Key = key,
+                            }
                         );
                     }
                 }
@@ -64,9 +62,8 @@ private:
 class KeyReaderStation : public Rail::Station
 {
 public:
-    // InOut, because the key events are handled
-    RAIL_INOUT(m_KeyEvents, PressedKeyEvent);
-    RAIL_OUTPUT(m_NetworkEvents, Rail::NetworkEvents::Exit);
+    RAIL_MODIFY(m_KeyEvents, PressedKeyEvent);
+    RAIL_WRITE(m_NetworkEvents, Rail::NetworkEvents::Exit);
 
     virtual void OnTick(Rail::TickContext tick) override
     {
@@ -81,7 +78,7 @@ public:
             if (key->Key == GLFW_KEY_ESCAPE)
             {
                 RAIL_LOG("Escape has been pressed, exiting!");
-                m_NetworkEvents.Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit()));
+                m_NetworkEvents.Emit(Rail::NetworkEvents::Exit());
             }
 
             key.Handle();

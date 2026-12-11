@@ -15,6 +15,7 @@
 // Build in Release for meaningful numbers.
 
 #include <Rail.h>
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -108,12 +109,12 @@ public:
         BusyTimer timer(m_Stats);
         for (int i = 0; i < m_Params.EventsPerTick; ++i)
         {
-            m_Out.Produce(Rail::CreateTicket(Job<N>{.X = Seed(N, tick.Tick, i)}));
+            m_Out.Emit(Job<N>{.X = Seed(N, tick.Tick, i)});
         }
     }
 
 private:
-    RAIL_OUTPUT(m_Out, Job<N>);
+    RAIL_WRITE(m_Out, Job<N>);
     Params m_Params;
     StationStats* m_Stats;
 };
@@ -132,14 +133,14 @@ public:
         BusyTimer timer(m_Stats);
         for (auto job : m_In.Dispatch())
         {
-            m_Out.Produce(Rail::CreateTicket(Job<Out>{.X = Work(job->X, m_Params.Iterations)}));
+            m_Out.Emit(Job<Out>{.X = Work(job->X, m_Params.Iterations)});
             job.Handle();
         }
     }
 
 private:
-    RAIL_INOUT(m_In, Job<In>);
-    RAIL_OUTPUT(m_Out, Job<Out>);
+    RAIL_MODIFY(m_In, Job<In>);
+    RAIL_WRITE(m_Out, Job<Out>);
     Params m_Params;
     StationStats* m_Stats;
 };
@@ -163,7 +164,7 @@ public:
     }
 
 private:
-    RAIL_INPUT(m_In, Job<N>);
+    RAIL_READ(m_In, Job<N>);
     StationStats* m_Stats;
 };
 
@@ -186,7 +187,7 @@ public:
     }
 
 private:
-    RAIL_INPUT(m_In, Job<N>);
+    RAIL_READ(m_In, Job<N>);
     Params m_Params;
     StationStats* m_Stats;
 };
@@ -199,6 +200,8 @@ namespace
     struct Layout
     {
         std::string Name;
+        std::string Shape;       // what the stations look like
+        std::string Expectation; // what should happen when it runs
         double IdealParallelism;
         int Stations;
         void (*Build)(Rail::Network&, Params, StationStats*);
@@ -274,6 +277,8 @@ namespace
     const Layout Layouts[] = {
         {
             .Name = std::format("independent: {} pipelines", Width),
+            .Shape = std::format("{} x (source -> worker -> sink), each pipeline with its own event types", Width),
+            .Expectation = "nothing is shared, so the pipelines run side by side",
             .IdealParallelism = Width,
             .Stations = Width * 3,
             .Build = [](Rail::Network& r, Params p, StationStats* s)
@@ -282,6 +287,8 @@ namespace
         },
         {
             .Name = std::format("fan-out: 1 source -> {} observers", Width),
+            .Shape = std::format("1 source writes, then {} observers only read the same events", Width),
+            .Expectation = "readers never conflict, so the observers run side by side",
             .IdealParallelism = Width,
             .Stations = Width + 1,
             .Build = [](Rail::Network& r, Params p, StationStats* s)
@@ -290,6 +297,8 @@ namespace
         },
         {
             .Name = std::format("chain: {} dependent workers", Width),
+            .Shape = std::format("source -> worker 1 -> ... -> worker {} -> sink, each reading the one before", Width),
+            .Expectation = "every worker needs the previous one's output, so they must run one at a time",
             .IdealParallelism = 1.0,
             .Stations = Width + 2,
             .Build = [](Rail::Network& r, Params p, StationStats* s)
@@ -302,7 +311,18 @@ namespace
     {
         double WallNs = 0.0; // wall time per tick
         double BusyNs = 0.0; // summed station time per tick
-        bool Correct = false;
+        std::uint64_t Checksum = 0;
+        std::uint64_t ExpectedChecksum = 0;
+
+        bool Correct() const
+        {
+            return Checksum == ExpectedChecksum;
+        }
+
+        double Parallelism() const
+        {
+            return BusyNs / WallNs;
+        }
     };
 
     Result Run(const Layout& layout, Params params, int ticks)
@@ -330,7 +350,8 @@ namespace
         return Result{
             .WallNs = wallNs / ticks,
             .BusyNs = busyNs / ticks,
-            .Correct = checksum == layout.Expected(params, static_cast<std::uint64_t>(ticks)),
+            .Checksum = checksum,
+            .ExpectedChecksum = layout.Expected(params, static_cast<std::uint64_t>(ticks)),
         };
     }
 
@@ -355,6 +376,23 @@ namespace
     }
 }
 
+// one-line verdict on whether the stations overlapped as they should
+std::string ParallelismVerdict(const Layout& layout, double parallelism)
+{
+    if (layout.IdealParallelism > 1.0)
+    {
+        if (parallelism >= 1.5)
+            return "yes, stations ran at the same time";
+        if (parallelism >= 1.1)
+            return "only slightly; thread overhead dominates (try more iterations, or a Release build)";
+        return "NO, stations ran one at a time";
+    }
+
+    if (parallelism <= 1.15)
+        return "no, the workers stayed in order, as required";
+    return "WARNING: dependent workers overlapped; they should never run at the same time";
+}
+
 int main(int argc, char** argv)
 {
     int ticks = argc > 1 ? ParseOr(argv[1], 100) : 100;
@@ -364,27 +402,74 @@ int main(int argc, char** argv)
         params.Iterations = ParseOr(argv[2], params.Iterations);
     }
 
+    unsigned threads = std::thread::hardware_concurrency();
+
+    std::println("Rail parallel example");
+    std::println("=====================");
+    std::println("Settings: {} ticks per layout, {} events per tick, {} iterations of work per event, {} hardware threads",
+                 ticks, params.EventsPerTick, params.Iterations, threads);
 #ifndef NDEBUG
-    std::println("warning: this is a Debug build; times include every RAIL_ASSERT and no optimisation\n");
+    std::println("Note:     Debug build. Correctness checks are valid, but timings are slow and only rough;");
+    std::println("          build in Release for meaningful parallelism numbers.");
 #endif
-    std::println("Rail parallel example: {} ticks, {} events per tick, {} iterations per event, {} hardware threads\n",
-                 ticks, params.EventsPerTick, params.Iterations, std::thread::hardware_concurrency());
+    std::println("");
+    std::println("Each layout runs for {} ticks. Every station does CPU work and times its own OnTick. Two checks:", ticks);
+    std::println("  Correctness  every value the last stations received is added up and compared with the same");
+    std::println("               computation done in a plain loop without Rail. A dropped, duplicated or");
+    std::println("               corrupted event makes this FAIL.");
+    std::println("  Parallelism  time spent inside stations / wall-clock time of the tick.");
+    std::println("               1.0x = one station at a time, 4.0x = four stations at once on average.");
 
-    std::println("{:<36} {:>12} {:>12} {:>12} {:>8} {:>8}",
-                 "layout", "wall/tick", "work/tick", "parallelism", "ideal", "check");
-    std::println("{}", std::string(93, '-'));
+    struct Row
+    {
+        const Layout* Layout;
+        Result Result;
+    };
+    std::vector<Row> rows;
 
-    bool allCorrect = true;
+    int index = 1;
     for (const Layout& layout : Layouts)
     {
         Result result = Run(layout, params, ticks);
-        allCorrect &= result.Correct;
+        rows.push_back({&layout, result});
 
-        std::println("{:<36} {:>12} {:>12} {:>11.2f}x {:>7.1f}x {:>8}",
-                     layout.Name, FormatTime(result.WallNs), FormatTime(result.BusyNs),
-                     result.BusyNs / result.WallNs, layout.IdealParallelism, result.Correct ? "ok" : "FAILED");
+        double ideal = std::min(layout.IdealParallelism, static_cast<double>(threads));
+
+        std::println("");
+        std::println("[{}/{}] {}", index++, std::size(Layouts), layout.Name);
+        std::println("  Layout       {} ({} stations)", layout.Shape, layout.Stations);
+        std::println("  Expected     {}", layout.Expectation);
+        std::println("  Time         {} per tick, of which {} was spent inside stations",
+                     FormatTime(result.WallNs), FormatTime(result.BusyNs));
+        std::println("  Parallelism  {:.2f}x (best possible here: {:.1f}x)", result.Parallelism(), ideal);
+        std::println("  Overlapped?  {}", ParallelismVerdict(layout, result.Parallelism()));
+        if (result.Correct())
+        {
+            std::println("  Correctness  PASS, checksum {:#018x} matches the plain loop", result.Checksum);
+        }
+        else
+        {
+            std::println("  Correctness  FAIL, got {:#018x} but the plain loop gives {:#018x}", result.Checksum,
+                         result.ExpectedChecksum);
+            std::println("               events were lost, duplicated or corrupted while the stations ran");
+        }
     }
 
-    std::println("\nparallelism = total station time / wall time. 1.0x means the stations ran one after another.");
+    bool allCorrect = std::ranges::all_of(rows, [](const Row& row) { return row.Result.Correct(); });
+
+    std::println("");
+    std::println("Summary");
+    std::println("=======");
+    std::println("  {:<36} {:>12} {:>8} {:>13}", "layout", "parallelism", "ideal", "correctness");
+    for (const Row& row : rows)
+    {
+        std::println("  {:<36} {:>11.2f}x {:>7.1f}x {:>13}", row.Layout->Name, row.Result.Parallelism(),
+                     std::min(row.Layout->IdealParallelism, static_cast<double>(threads)),
+                     row.Result.Correct() ? "PASS" : "FAIL");
+    }
+    std::println("");
+    std::println("{}", allCorrect ? "All layouts produced correct results."
+                                  : "Some layouts produced WRONG results; see FAIL above.");
+
     return allCorrect ? 0 : 1;
 }

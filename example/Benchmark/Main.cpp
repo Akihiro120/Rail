@@ -31,8 +31,7 @@ struct Payload : public Rail::Event
     std::vector<std::uint64_t> Data;
 };
 
-template <int N>
-struct Stage : public Rail::Event
+template <int N> struct Stage : public Rail::Event
 {
     std::uint64_t X = 0;
 };
@@ -58,12 +57,12 @@ public:
     {
         for (int i = 0; i < m_Count; ++i)
         {
-            m_ValueOut.Produce(Rail::CreateTicket(Value{.X = tick.Tick + i}), m_Order);
+            m_ValueOut.Emit(Value{.X = tick.Tick + i});
         }
     }
 
 private:
-    Rail::Output<Value> m_ValueOut{this};
+    Rail::Write<Value> m_ValueOut{this};
     int m_Count;
     Rail::EventOrder m_Order;
 };
@@ -82,12 +81,11 @@ public:
     }
 
 private:
-    Rail::InOut<Value> m_ValueIn{this};
+    Rail::Modify<Value> m_ValueIn{this};
 };
 
 // reads every Value through Observe, without handling it
-template <int N>
-class ValueObserver : public Rail::Station
+template <int N> class ValueObserver : public Rail::Station
 {
 public:
     void OnTick(Rail::TickContext) override
@@ -99,7 +97,7 @@ public:
     }
 
 private:
-    Rail::Input<Value> m_ValueIn{this};
+    Rail::Read<Value> m_ValueIn{this};
 };
 
 // produces `count` events every tick, each owning a heap buffer of `size` elements
@@ -116,12 +114,12 @@ public:
         {
             Payload payload;
             payload.Data.assign(m_Size, tick.Tick);
-            m_PayloadOut.Produce(Rail::CreateTicket(std::move(payload)));
+            m_PayloadOut.Emit(std::move(payload));
         }
     }
 
 private:
-    Rail::Output<Payload> m_PayloadOut{this};
+    Rail::Write<Payload> m_PayloadOut{this};
     int m_Count;
     std::size_t m_Size;
 };
@@ -139,7 +137,7 @@ public:
     }
 
 private:
-    Rail::InOut<Payload> m_PayloadIn{this};
+    Rail::Modify<Payload> m_PayloadIn{this};
 };
 
 // first stage of a pipeline: produces `count` Stage<0> events every tick
@@ -154,37 +152,35 @@ public:
     {
         for (int i = 0; i < m_Count; ++i)
         {
-            m_StageOut.Produce(Rail::CreateTicket(Stage<0>{.X = tick.Tick + i}));
+            m_StageOut.Emit(Stage<0>{.X = tick.Tick + i});
         }
     }
 
 private:
-    Rail::Output<Stage<0>> m_StageOut{this};
+    Rail::Write<Stage<0>> m_StageOut{this};
     int m_Count;
 };
 
 // middle stage: turns every Stage<N - 1> into a Stage<N>
-template <int N>
-class StageRelay : public Rail::Station
+template <int N> class StageRelay : public Rail::Station
 {
 public:
     void OnTick(Rail::TickContext) override
     {
         for (auto event : m_StageIn.Dispatch())
         {
-            m_StageOut.Produce(Rail::CreateTicket(Stage<N>{.X = event->X + 1}));
+            m_StageOut.Emit(Stage<N>{.X = event->X + 1});
             event.Handle();
         }
     }
 
 private:
-    Rail::InOut<Stage<N - 1>> m_StageIn{this};
-    Rail::Output<Stage<N>> m_StageOut{this};
+    Rail::Modify<Stage<N - 1>> m_StageIn{this};
+    Rail::Write<Stage<N>> m_StageOut{this};
 };
 
 // last stage: consumes Stage<N>
-template <int N>
-class StageSink : public Rail::Station
+template <int N> class StageSink : public Rail::Station
 {
 public:
     void OnTick(Rail::TickContext) override
@@ -197,12 +193,11 @@ public:
     }
 
 private:
-    Rail::InOut<Stage<N>> m_StageIn{this};
+    Rail::Modify<Stage<N>> m_StageIn{this};
 };
 
 // does nothing; measures the cost of a station on its own
-template <int N>
-class IdleStation : public Rail::Station
+template <int N> class IdleStation : public Rail::Station
 {
 public:
     void OnTick(Rail::TickContext) override
@@ -288,8 +283,15 @@ namespace
 
     void PrintHeader()
     {
-        std::println("{:<44} {:>10} {:>12} {:>12} {:>12} {:>12}",
-                     "scenario", "events", "best/tick", "median/tick", "per event", "events/s");
+        std::println(
+            "{:<44} {:>10} {:>12} {:>12} {:>12} {:>12}",
+            "scenario",
+            "events",
+            "best/tick",
+            "median/tick",
+            "per event",
+            "events/s"
+        );
         std::println("{}", std::string(107, '-'));
     }
 
@@ -304,9 +306,15 @@ namespace
             rate = std::format("{:.2f} M", 1'000.0 / nsPerEvent);
         }
 
-        std::println("{:<44} {:>10} {:>12} {:>12} {:>12} {:>12}",
-                     result.Name, result.EventsPerTick, FormatTime(result.BestNs), FormatTime(result.MedianNs),
-                     perEvent, rate);
+        std::println(
+            "{:<44} {:>10} {:>12} {:>12} {:>12} {:>12}",
+            result.Name,
+            result.EventsPerTick,
+            FormatTime(result.BestNs),
+            FormatTime(result.MedianNs),
+            perEvent,
+            rate
+        );
     }
 
     int ParseOr(std::string_view text, int fallback)
@@ -332,64 +340,92 @@ int main(int argc, char** argv)
 #ifndef NDEBUG
     std::println("warning: this is a Debug build; numbers include every RAIL_ASSERT and no optimisation\n");
 #endif
-    std::println("Rail benchmark: {} ticks per run, {} warm-up ticks, best and median of {} runs\n",
-                 config.Ticks, config.WarmupTicks, config.Runs);
+    std::println(
+        "Rail benchmark: {} ticks per run, {} warm-up ticks, best and median of {} runs\n",
+        config.Ticks,
+        config.WarmupTicks,
+        config.Runs
+    );
 
     PrintHeader();
 
     // throughput: one producer, one consumer that handles everything
     for (int count : {1, 100, 10'000})
     {
-        PrintResult(Measure(std::format("throughput: 1 producer -> 1 consumer"), count, config,
-                            [count](Rail::Network& network)
-                            {
-                                network.AddStation<ValueProducer>(count);
-                                network.AddStation<ValueConsumer>();
-                            }));
+        PrintResult(Measure(
+            std::format("throughput: 1 producer -> 1 consumer"),
+            count,
+            config,
+            [count](Rail::Network& network)
+            {
+                network.AddStation<ValueProducer>(count);
+                network.AddStation<ValueConsumer>();
+            }
+        ));
     }
 
     // fan-out: every observer reads every event
     constexpr int Observers = 16;
-    PrintResult(Measure(std::format("fan-out: 1 producer -> {} observers", Observers), 1'000, config,
-                        [](Rail::Network& network)
-                        {
-                            network.AddStation<ValueProducer>(1'000);
-                            AddEach<ValueObserver, 0>(network, std::make_integer_sequence<int, Observers>{});
-                        }));
+    PrintResult(Measure(
+        std::format("fan-out: 1 producer -> {} observers", Observers),
+        1'000,
+        config,
+        [](Rail::Network& network)
+        {
+            network.AddStation<ValueProducer>(1'000);
+            AddEach<ValueObserver, 0>(network, std::make_integer_sequence<int, Observers>{});
+        }
+    ));
 
     // pipeline: each relay reads the previous stage and produces the next one
     constexpr int Relays = 8;
-    PrintResult(Measure(std::format("pipeline: source -> {} relays -> sink", Relays), 1'000 * (Relays + 1), config,
-                        [](Rail::Network& network)
-                        {
-                            network.AddStation<StageSource>(1'000);
-                            AddEach<StageRelay, 1>(network, std::make_integer_sequence<int, Relays>{});
-                            network.AddStation<StageSink<Relays>>();
-                        }));
+    PrintResult(Measure(
+        std::format("pipeline: source -> {} relays -> sink", Relays),
+        1'000 * (Relays + 1),
+        config,
+        [](Rail::Network& network)
+        {
+            network.AddStation<StageSource>(1'000);
+            AddEach<StageRelay, 1>(network, std::make_integer_sequence<int, Relays>{});
+            network.AddStation<StageSink<Relays>>();
+        }
+    ));
 
     // deferred: events are produced for the next tick
-    PrintResult(Measure("deferred: produce for next tick -> consumer", 1'000, config,
-                        [](Rail::Network& network)
-                        {
-                            network.AddStation<ValueProducer>(1'000, Rail::EventOrder::Defer);
-                            network.AddStation<ValueConsumer>();
-                        }));
+    PrintResult(Measure(
+        "deferred: produce for next tick -> consumer",
+        1'000,
+        config,
+        [](Rail::Network& network)
+        {
+            network.AddStation<ValueProducer>(1'000, Rail::EventOrder::Defer);
+            network.AddStation<ValueConsumer>();
+        }
+    ));
 
     // payload: move-only events owning a 1 KiB heap buffer each
-    PrintResult(Measure("payload: 1 KiB move-only events", 1'000, config,
-                        [](Rail::Network& network)
-                        {
-                            network.AddStation<PayloadProducer>(1'000, 128);
-                            network.AddStation<PayloadConsumer>();
-                        }));
+    PrintResult(Measure(
+        "payload: 1 KiB move-only events",
+        1'000,
+        config,
+        [](Rail::Network& network)
+        {
+            network.AddStation<PayloadProducer>(1'000, 128);
+            network.AddStation<PayloadConsumer>();
+        }
+    ));
 
     // idle: cost of ticking stations that do nothing
     constexpr int IdleStations = 64;
-    Result idle = Measure(std::format("idle: {} empty stations", IdleStations), 0, config,
-                          [](Rail::Network& network)
-                          {
-                              AddEach<IdleStation, 0>(network, std::make_integer_sequence<int, IdleStations>{});
-                          });
+    Result idle = Measure(
+        std::format("idle: {} empty stations", IdleStations),
+        0,
+        config,
+        [](Rail::Network& network)
+        {
+            AddEach<IdleStation, 0>(network, std::make_integer_sequence<int, IdleStations>{});
+        }
+    );
     PrintResult(idle);
     std::println("\n{} per idle station per tick", FormatTime(idle.BestNs / IdleStations));
 
