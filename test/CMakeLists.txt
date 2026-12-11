@@ -8,6 +8,7 @@ set (RAIL_TEST_SOURCES
     TicketTests.cpp
     DeclarationTests.cpp
     StationMoveTests.cpp
+    ParallelTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})
