@@ -2,6 +2,11 @@
 
 namespace Rail
 {
+    Station::~Station()
+    {
+        RollbackChanges();
+    }
+
     void Station::OnAttach()
     {
     }
@@ -37,5 +42,23 @@ namespace Rail
     std::string_view Station::GetName() const
     {
         return m_Name;
+    }
+
+    void Station::CommitChanges()
+    {
+        // commit its changes
+        for (auto& batch : m_CommitList)
+        {
+            batch->Commit();
+        }
+    }
+
+    void Station::RollbackChanges()
+    {
+        // rollball all its changes
+        for (auto& batch : m_CommitList)
+        {
+            batch->Rollback();
+        }
     }
 }
