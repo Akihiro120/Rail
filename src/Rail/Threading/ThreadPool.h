@@ -90,17 +90,19 @@ namespace Rail
 
         void SetNumWorkers(std::size_t num)
         {
+            m_NumWorkers = num;
+
             if (num <= 0)
             {
                 RAIL_FATAL("Number of worker threads must be a value of 0 or more");
+                m_NumWorkers = 1;
             }
 
             if (num > std::thread::hardware_concurrency())
             {
                 RAIL_FATAL("Number of requested threads must not exceed hardware limit");
+                m_NumWorkers = 1;
             }
-
-            m_NumWorkers = num;
         }
 
         void QueueWork(std::function<void()> work)
