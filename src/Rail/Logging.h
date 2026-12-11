@@ -1,5 +1,6 @@
 #pragma once
 #include <cassert>
+#include <cstdio>
 #include <cstdlib>
 #include <format>
 #include <string>
@@ -19,6 +20,63 @@ namespace Rail
     // A global ptr to the log callback
     using LogCallback = void (*)(Rail::LogType type, const char* msg);
 
+    // ANSI escape codes used for colored terminal output
+    namespace Color
+    {
+        inline constexpr const char* Reset = "\x1b[0m";
+        inline constexpr const char* Bold = "\x1b[1m";
+        inline constexpr const char* Gray = "\x1b[90m";
+        inline constexpr const char* Red = "\x1b[31m";
+        inline constexpr const char* Green = "\x1b[32m";
+        inline constexpr const char* Yellow = "\x1b[33m";
+        inline constexpr const char* Magenta = "\x1b[35m";
+        inline constexpr const char* Cyan = "\x1b[36m";
+        inline constexpr const char* BoldRed = "\x1b[1;31m";
+        inline constexpr const char* WhiteOnRed = "\x1b[1;37;41m";
+    }
+
+    // returns the ANSI color sequence for a log type
+    inline constexpr const char* GetLogTypeColor(LogType type)
+    {
+        switch (type)
+        {
+        case LogType::Log:
+            return Color::Gray;
+        case LogType::Info:
+            return Color::Green;
+        case LogType::Warn:
+            return Color::Yellow;
+        case LogType::Fatal:
+            return Color::WhiteOnRed;
+        case LogType::Validation:
+            return Color::Magenta;
+        case LogType::Error:
+            return Color::BoldRed;
+        }
+        return Color::Reset;
+    }
+
+    // returns a short, fixed-width label for a log type
+    inline constexpr const char* GetLogTypeName(LogType type)
+    {
+        switch (type)
+        {
+        case LogType::Log:
+            return "LOG  ";
+        case LogType::Info:
+            return "INFO ";
+        case LogType::Warn:
+            return "WARN ";
+        case LogType::Fatal:
+            return "FATAL";
+        case LogType::Validation:
+            return "VALID";
+        case LogType::Error:
+            return "ERROR";
+        }
+        return "?????";
+    }
+
     namespace Internal
     {
         inline LogCallback s_LogCallback = nullptr;
@@ -28,9 +86,29 @@ namespace Rail
         }
     }
 
+    // ready-made callback that prints colored output to the terminal
+    // (warnings and worse go to stderr, everything else to stdout)
+    inline void ColoredConsoleLogCallback(LogType type, const char* msg)
+    {
+        const bool isProblem =
+            type == LogType::Warn || type == LogType::Error || type == LogType::Fatal || type == LogType::Validation;
+        std::FILE* stream = isProblem ? stderr : stdout;
+
+        std::fprintf(
+            stream,
+            "%s[%s]%s %s%s%s\n",
+            GetLogTypeColor(type),
+            GetLogTypeName(type),
+            Color::Reset,
+            GetLogTypeColor(type),
+            msg,
+            Color::Reset
+        );
+        std::fflush(stream);
+    }
+
     // log to the callback supplied above
-    template <typename... Args>
-    inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args);
+    template <typename... Args> inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args);
 
     // sets the process-wide callback that receives every log message
     inline void SetLogCallback(LogCallback callback)
@@ -43,8 +121,7 @@ namespace Rail
     }
 
     // log to the callback supplied above
-    template <typename... Args>
-    inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
+    template <typename... Args> inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
         // check if the log callback is valid, if not then dont do anything
         if (!Internal::s_LogCallback)
@@ -58,7 +135,7 @@ namespace Rail
     }
 }
 
-#define RAIL_ASSERT_LOG_CALLBACK() assert(Rail::Internal::s_LogCallback);
+#define RAIL_ASSERT_LOG_CALLBACK() assert(::Rail::Internal::s_LogCallback)
 
 #ifdef NDEBUG
 #define RAIL_ASSERT(x, ...)                                                                                            \
@@ -81,5 +158,5 @@ namespace Rail
 #define RAIL_INFO(...) ::Rail::Log(::Rail::LogType::Info, __VA_ARGS__)
 #define RAIL_WARN(...) ::Rail::Log(::Rail::LogType::Warn, __VA_ARGS__)
 #define RAIL_FATAL(...) ::Rail::Log(::Rail::LogType::Fatal, __VA_ARGS__)
-#define RAIL_VALIDATION(...) ::Rail::Log(Rail::LogType::Validation, __VA_ARGS__)
-#define RAIL_ERROR(...) ::Rail::Log(Rail::LogType::Error, __VA_ARGS__)
+#define RAIL_VALIDATION(...) ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__)
+#define RAIL_ERROR(...) ::Rail::Log(::Rail::LogType::Error, __VA_ARGS__)
