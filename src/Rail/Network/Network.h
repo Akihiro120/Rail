@@ -1,7 +1,11 @@
 #pragma once
-#include "NetworkRailing.h"
+#include "Rail/Details/TypeName.h"
+#include "Rail/Event/EventStore.h"
+#include "Rail/Station/Station.h"
 #include <cstdint>
-#include <functional>
+#include <cstdlib>
+#include <memory>
+#include <vector>
 
 namespace Rail
 {
@@ -12,15 +16,60 @@ namespace Rail
         ~Network();
 
         void Tick(double dt);
-        void CreateRailing(std::function<void(NetworkRailing&)> railingFn);
+        // void CreateRailing(std::function<void(NetworkRailing&)> railingFn);
+
+        template <Concept::IsStation T, typename... Args>
+            requires std::constructible_from<T, Args...>
+        void AddStation(Args&&... args)
+        {
+            // ensure the station made is a newly added one
+            std::unique_ptr<Station> station;
+            try
+            {
+                station = std::make_unique<T>(std::forward<Args>(args)...);
+
+                // run OnAttach for newly added stations
+                station->m_EventStore = &m_EventStore;
+                station->m_Name = Detail::TypeName<T>();
+
+                for (auto& port : station->m_Ports)
+                {
+                    port->Bind();
+                }
+
+                station->OnAttach();
+                station->CommitChanges();
+
+                // add station to railing
+                m_Stations.push_back(std::move(station));
+                RAIL_INFO("Station has been added");
+
+                m_StagesDirty = true;
+            }
+            catch (std::exception& e)
+            {
+                // We failed to create and attach the station, discard all staged at this point
+                station->RollbackChanges();
+                RAIL_ERROR("{}", e.what());
+            }
+        }
 
         bool IsRunning() const;
         void Exit();
 
     private:
         void TickNetwork();
+        void Validate();
+        void BuildStages();
+        void RunStation(Station& station, double dt);
+        AccessMap CollectAccess(const Station& station);
 
-        NetworkRailing m_Railing;
+        std::vector<std::vector<std::size_t>> m_Stages;
+        bool m_StagesDirty = true;
+
+        EventStore m_EventStore;
+        std::vector<std::unique_ptr<Station>> m_Stations;
+
         bool m_Running = true;
         std::uint64_t m_NetworkTick = 0;
     };
