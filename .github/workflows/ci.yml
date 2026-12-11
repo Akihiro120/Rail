@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      # let every compiler finish, so one failure doesn't hide the others
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC 14 (Ubuntu)
+            os: ubuntu-24.04
+            cc: gcc-14
+            cxx: g++-14
+          - name: Clang 18 (Ubuntu)
+            os: ubuntu-24.04
+            cc: clang-18
+            cxx: clang++-18
+          - name: MSVC (Windows)
+            os: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # the GLFW example needs the X11 headers on Linux (Wayland is turned off below)
+      - name: Install GLFW dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xorg-dev
+
+      # Debug, so RAIL_ASSERT and the death tests are compiled in
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          ${{ matrix.cxx && format('-DCMAKE_C_COMPILER={0} -DCMAKE_CXX_COMPILER={1}', matrix.cc, matrix.cxx) || '' }}
+          ${{ runner.os == 'Linux' && '-DGLFW_BUILD_WAYLAND=OFF' || '' }}
+
+      # --config is needed for multi-config generators (MSVC) and ignored by the others
+      - name: Build
+        run: cmake --build build --config Debug --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config Debug --output-on-failure
