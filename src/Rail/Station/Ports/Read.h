@@ -8,7 +8,8 @@
 
 namespace Rail
 {
-    template <Concept::IsEvent T> class Read : public PortBase
+    template <Concept::IsEvent T>
+    class Read : public PortBase
     {
     public:
         Read(Station* station) : PortBase(PortAccess::Read, typeid(T), Detail::TypeName<T>()), p_Station(station)
@@ -19,7 +20,6 @@ namespace Rail
         virtual void Bind() override
         {
             // create batch and assign ptr to it
-            RAIL_LOG("Ports assigned to {}", p_Station->m_Name);
             m_Batch = &p_Station->m_EventStore->GetOrCreateBatch<T>();
         }
 

@@ -19,7 +19,6 @@ namespace Rail
 
         virtual void Bind() override
         {
-            RAIL_LOG("{} Ports assigned to {}", Detail::TypeName<T>(), p_Station->m_Name);
             // create batch and assign ptr to it
             m_Batch = &p_Station->m_EventStore->GetOrCreateBatch<T>();
             if (!std::ranges::contains(p_Station->m_CommitList, m_Batch))
