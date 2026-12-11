@@ -82,7 +82,7 @@ public:
     }
 
 private:
-    Rail::Input<Value> m_ValueIn{this};
+    Rail::InOut<Value> m_ValueIn{this};
 };
 
 // reads every Value through Observe, without handling it
@@ -92,9 +92,9 @@ class ValueObserver : public Rail::Station
 public:
     void OnTick(Rail::TickContext) override
     {
-        for (const Value* value : m_ValueIn.Observe())
+        for (const Value& value : m_ValueIn.Observe())
         {
-            g_Sink += value->X;
+            g_Sink += value.X;
         }
     }
 
@@ -139,7 +139,7 @@ public:
     }
 
 private:
-    Rail::Input<Payload> m_PayloadIn{this};
+    Rail::InOut<Payload> m_PayloadIn{this};
 };
 
 // first stage of a pipeline: produces `count` Stage<0> events every tick
@@ -178,7 +178,7 @@ public:
     }
 
 private:
-    Rail::Input<Stage<N - 1>> m_StageIn{this};
+    Rail::InOut<Stage<N - 1>> m_StageIn{this};
     Rail::Output<Stage<N>> m_StageOut{this};
 };
 
@@ -197,7 +197,7 @@ public:
     }
 
 private:
-    Rail::Input<Stage<N>> m_StageIn{this};
+    Rail::InOut<Stage<N>> m_StageIn{this};
 };
 
 // does nothing; measures the cost of a station on its own
@@ -233,9 +233,9 @@ namespace
 
     // adds S<Offset + 0>, S<Offset + 1>, ... so each station has its own type
     template <template <int> class S, int Offset, int... Ns>
-    void AddEach(Rail::NetworkRailing& railing, std::integer_sequence<int, Ns...>)
+    void AddEach(Rail::Network& network, std::integer_sequence<int, Ns...>)
     {
-        (railing.AddStation<S<Offset + Ns>>(), ...);
+        (network.AddStation<S<Offset + Ns>>(), ...);
     }
 
     template <typename Setup>
@@ -247,7 +247,7 @@ namespace
         for (int run = 0; run < config.Runs; ++run)
         {
             Rail::Network network;
-            network.CreateRailing(setup);
+            setup(network);
 
             for (int i = 0; i < config.WarmupTicks; ++i)
             {
@@ -341,54 +341,54 @@ int main(int argc, char** argv)
     for (int count : {1, 100, 10'000})
     {
         PrintResult(Measure(std::format("throughput: 1 producer -> 1 consumer"), count, config,
-                            [count](Rail::NetworkRailing& railing)
+                            [count](Rail::Network& network)
                             {
-                                railing.AddStation<ValueProducer>(count);
-                                railing.AddStation<ValueConsumer>();
+                                network.AddStation<ValueProducer>(count);
+                                network.AddStation<ValueConsumer>();
                             }));
     }
 
     // fan-out: every observer reads every event
     constexpr int Observers = 16;
     PrintResult(Measure(std::format("fan-out: 1 producer -> {} observers", Observers), 1'000, config,
-                        [](Rail::NetworkRailing& railing)
+                        [](Rail::Network& network)
                         {
-                            railing.AddStation<ValueProducer>(1'000);
-                            AddEach<ValueObserver, 0>(railing, std::make_integer_sequence<int, Observers>{});
+                            network.AddStation<ValueProducer>(1'000);
+                            AddEach<ValueObserver, 0>(network, std::make_integer_sequence<int, Observers>{});
                         }));
 
     // pipeline: each relay reads the previous stage and produces the next one
     constexpr int Relays = 8;
     PrintResult(Measure(std::format("pipeline: source -> {} relays -> sink", Relays), 1'000 * (Relays + 1), config,
-                        [](Rail::NetworkRailing& railing)
+                        [](Rail::Network& network)
                         {
-                            railing.AddStation<StageSource>(1'000);
-                            AddEach<StageRelay, 1>(railing, std::make_integer_sequence<int, Relays>{});
-                            railing.AddStation<StageSink<Relays>>();
+                            network.AddStation<StageSource>(1'000);
+                            AddEach<StageRelay, 1>(network, std::make_integer_sequence<int, Relays>{});
+                            network.AddStation<StageSink<Relays>>();
                         }));
 
     // deferred: events are produced for the next tick
     PrintResult(Measure("deferred: produce for next tick -> consumer", 1'000, config,
-                        [](Rail::NetworkRailing& railing)
+                        [](Rail::Network& network)
                         {
-                            railing.AddStation<ValueProducer>(1'000, Rail::EventOrder::Defer);
-                            railing.AddStation<ValueConsumer>();
+                            network.AddStation<ValueProducer>(1'000, Rail::EventOrder::Defer);
+                            network.AddStation<ValueConsumer>();
                         }));
 
     // payload: move-only events owning a 1 KiB heap buffer each
     PrintResult(Measure("payload: 1 KiB move-only events", 1'000, config,
-                        [](Rail::NetworkRailing& railing)
+                        [](Rail::Network& network)
                         {
-                            railing.AddStation<PayloadProducer>(1'000, 128);
-                            railing.AddStation<PayloadConsumer>();
+                            network.AddStation<PayloadProducer>(1'000, 128);
+                            network.AddStation<PayloadConsumer>();
                         }));
 
     // idle: cost of ticking stations that do nothing
     constexpr int IdleStations = 64;
     Result idle = Measure(std::format("idle: {} empty stations", IdleStations), 0, config,
-                          [](Rail::NetworkRailing& railing)
+                          [](Rail::Network& network)
                           {
-                              AddEach<IdleStation, 0>(railing, std::make_integer_sequence<int, IdleStations>{});
+                              AddEach<IdleStation, 0>(network, std::make_integer_sequence<int, IdleStations>{});
                           });
     PrintResult(idle);
     std::println("\n{} per idle station per tick", FormatTime(idle.BestNs / IdleStations));

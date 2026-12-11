@@ -37,7 +37,7 @@ public:
 class Doubler : public Rail::Station
 {
 public:
-    Rail::Input<Ping> m_PingIn{this};
+    Rail::InOut<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
@@ -52,7 +52,7 @@ public:
 class Reader : public Rail::Station
 {
 public:
-    Rail::Input<Ping> m_PingIn{this};
+    Rail::InOut<Ping> m_PingIn{this};
 
     virtual void OnTick(Rail::TickContext tick) override
     {
@@ -71,7 +71,8 @@ public:
 
     virtual void OnTick(Rail::TickContext tick) override
     {
-        for (const auto& ping : m_PingIn.Dispatch())
+        // read only: Reader already handled every Ping, so there is nothing left to observe
+        if (m_PingIn.HasEvents())
         {
             RAIL_ERROR("Ping is available?");
         }
@@ -88,15 +89,10 @@ int main()
         }
     );
 
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<Doubler>();
-            railing.AddStation<Reader>();
-            railing.AddStation<Validator>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<Doubler>();
+    network.AddStation<Reader>();
+    network.AddStation<Validator>();
 
     network.Tick(0.0);
 }

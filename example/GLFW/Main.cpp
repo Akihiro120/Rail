@@ -11,7 +11,6 @@ struct PressedKeyEvent : public Rail::Event
 class GLFWStation : public Rail::Station
 {
 public:
-    // using Writes = Rail::DepsList<PressedKeyEvent>;
     Rail::Output<PressedKeyEvent> m_KeyEvents{this};
 
     GLFWStation(int width, int height)
@@ -65,10 +64,8 @@ private:
 class KeyReaderStation : public Rail::Station
 {
 public:
-    // using Reads = Rail::DepsList<PressedKeyEvent>;
-    // using Writes = Rail::DepsList<Rail::NetworkEvents::Exit>;
-
-    RAIL_INPUT(m_KeyEvents, PressedKeyEvent);
+    // InOut, because the key events are handled
+    RAIL_INOUT(m_KeyEvents, PressedKeyEvent);
     RAIL_OUTPUT(m_NetworkEvents, Rail::NetworkEvents::Exit);
 
     virtual void OnTick(Rail::TickContext tick) override
@@ -102,13 +99,8 @@ int main()
         }
     );
 
-    network.CreateRailing(
-        [](Rail::NetworkRailing& rail)
-        {
-            rail.AddStation<GLFWStation>(1920, 1080);
-            rail.AddStation<KeyReaderStation>();
-        }
-    );
+    network.AddStation<GLFWStation>(1920, 1080);
+    network.AddStation<KeyReaderStation>();
 
     double lastTime = glfwGetTime();
     while (network.IsRunning())
