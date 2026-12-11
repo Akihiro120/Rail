@@ -4,15 +4,20 @@
 // Each station times its own OnTick; the sum of those times divided by the wall time of the tick gives
 // the achieved parallelism. 1.0x means stations ran one after another, Nx means N ran at once on average.
 //
-// - independent: W pipelines (source -> worker -> sink) that share no event types. Ideal: Wx
-// - fan-out:     one source read by W observers, which only read. Ideal: Wx
-// - chain:       W workers, each reading the previous one. Must stay sequential. Ideal: 1.0x
+// - independent: W pipelines (source -> worker -> sink) that share no event types. W heavy stations at once
+// - fan-out:     one source read by W observers, which only read. W heavy stations at once
+// - chain:       W workers, each reading the previous one. Must stay sequential
+//
+// The best possible parallelism depends on the thread count: W heavy stations on T threads take
+// ceil(W / T) rounds, so at best W / ceil(W / T) run at once. Each station also records the threads it ran
+// on, so the output shows how many threads were actually used.
 //
 // Every layout also checks its results against a plain loop, so a scheduling bug that drops, duplicates
 // or reorders work shows up as a FAILED check rather than just a different number.
 //
-// Usage: Parallel [ticks] [iterations]
-// Build in Release for meaningful numbers.
+// Usage: Parallel [ticks] [iterations] [threads]
+// threads is passed to SetNumberOfWorkers and counts the thread calling Tick. Default: Rail's default,
+// half the hardware threads. Build in Release for meaningful numbers.
 
 #include <Rail.h>
 #include <algorithm>
@@ -20,6 +25,7 @@
 #include <chrono>
 #include <cstdint>
 #include <print>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -51,11 +57,13 @@ namespace
                static_cast<std::uint64_t>(index);
     }
 
-    // per-station measurements; each station owns one, so no synchronisation is needed
+    // per-station measurements; each station owns one and never runs on two threads at once,
+    // so no synchronisation is needed
     struct StationStats
     {
         double BusyNs = 0.0;
         std::uint64_t Checksum = 0;
+        std::set<std::thread::id> Threads;
     };
 
     using Clock = std::chrono::steady_clock;
@@ -66,6 +74,7 @@ namespace
     public:
         explicit BusyTimer(StationStats* stats) : m_Stats(stats), m_Start(Clock::now())
         {
+            m_Stats->Threads.insert(std::this_thread::get_id());
         }
 
         ~BusyTimer()
@@ -202,7 +211,7 @@ namespace
         std::string Name;
         std::string Shape;       // what the stations look like
         std::string Expectation; // what should happen when it runs
-        double IdealParallelism;
+        int HeavyAtOnce; // how many heavy stations may run at the same time
         int Stations;
         void (*Build)(Rail::Network&, Params, StationStats*);
         std::uint64_t (*Expected)(Params, std::uint64_t ticks);
@@ -279,7 +288,7 @@ namespace
             .Name = std::format("independent: {} pipelines", Width),
             .Shape = std::format("{} x (source -> worker -> sink), each pipeline with its own event types", Width),
             .Expectation = "nothing is shared, so the pipelines run side by side",
-            .IdealParallelism = Width,
+            .HeavyAtOnce = Width,
             .Stations = Width * 3,
             .Build = [](Rail::Network& r, Params p, StationStats* s)
             { BuildIndependent(r, p, s, std::make_integer_sequence<int, Width>{}); },
@@ -289,7 +298,7 @@ namespace
             .Name = std::format("fan-out: 1 source -> {} observers", Width),
             .Shape = std::format("1 source writes, then {} observers only read the same events", Width),
             .Expectation = "readers never conflict, so the observers run side by side",
-            .IdealParallelism = Width,
+            .HeavyAtOnce = Width,
             .Stations = Width + 1,
             .Build = [](Rail::Network& r, Params p, StationStats* s)
             { BuildFanOut(r, p, s, std::make_integer_sequence<int, Width>{}); },
@@ -299,7 +308,7 @@ namespace
             .Name = std::format("chain: {} dependent workers", Width),
             .Shape = std::format("source -> worker 1 -> ... -> worker {} -> sink, each reading the one before", Width),
             .Expectation = "every worker needs the previous one's output, so they must run one at a time",
-            .IdealParallelism = 1.0,
+            .HeavyAtOnce = 1,
             .Stations = Width + 2,
             .Build = [](Rail::Network& r, Params p, StationStats* s)
             { BuildChain(r, p, s, std::make_integer_sequence<int, Width>{}); },
@@ -307,12 +316,21 @@ namespace
         },
     };
 
+    // the stations run in ceil(HeavyAtOnce / threads) rounds, so at best this many run at once on average
+    double BestParallelism(const Layout& layout, int threads)
+    {
+        int rounds = (layout.HeavyAtOnce + threads - 1) / threads;
+        return static_cast<double>(layout.HeavyAtOnce) / rounds;
+    }
+
     struct Result
     {
         double WallNs = 0.0; // wall time per tick
         double BusyNs = 0.0; // summed station time per tick
         std::uint64_t Checksum = 0;
         std::uint64_t ExpectedChecksum = 0;
+        std::size_t ThreadsUsed = 0;
+        bool UsedTickingThread = false;
 
         bool Correct() const
         {
@@ -325,11 +343,12 @@ namespace
         }
     };
 
-    Result Run(const Layout& layout, Params params, int ticks)
+    Result Run(const Layout& layout, Params params, int ticks, int threads)
     {
         std::vector<StationStats> stats(layout.Stations);
 
         Rail::Network network;
+        network.SetNumberOfWorkers(threads);
         layout.Build(network, params, stats.data());
 
         auto start = Clock::now();
@@ -341,10 +360,12 @@ namespace
 
         double busyNs = 0.0;
         std::uint64_t checksum = 0;
+        std::set<std::thread::id> used;
         for (const StationStats& s : stats)
         {
             busyNs += s.BusyNs;
             checksum += s.Checksum;
+            used.insert(s.Threads.begin(), s.Threads.end());
         }
 
         return Result{
@@ -352,6 +373,8 @@ namespace
             .BusyNs = busyNs / ticks,
             .Checksum = checksum,
             .ExpectedChecksum = layout.Expected(params, static_cast<std::uint64_t>(ticks)),
+            .ThreadsUsed = used.size(),
+            .UsedTickingThread = used.contains(std::this_thread::get_id()),
         };
     }
 
@@ -376,21 +399,30 @@ namespace
     }
 }
 
-// one-line verdict on whether the stations overlapped as they should
-std::string ParallelismVerdict(const Layout& layout, double parallelism)
+// one-line verdict comparing the parallelism achieved with the best this layout can get on these threads
+std::string ParallelismVerdict(const Layout& layout, double parallelism, double best)
 {
-    if (layout.IdealParallelism > 1.0)
+    if (layout.HeavyAtOnce <= 1)
     {
-        if (parallelism >= 1.5)
-            return "yes, stations ran at the same time";
-        if (parallelism >= 1.1)
-            return "only slightly; thread overhead dominates (try more iterations, or a Release build)";
-        return "NO, stations ran one at a time";
+        if (parallelism <= 1.15)
+            return "no, the workers stayed in order, as required";
+        return "WARNING: dependent workers overlapped; they should never run at the same time";
     }
 
-    if (parallelism <= 1.15)
-        return "no, the workers stayed in order, as required";
-    return "WARNING: dependent workers overlapped; they should never run at the same time";
+    if (best <= 1.0)
+        return "no, there is only 1 thread, so stations can't overlap";
+
+    // stations don't take exactly the same time, so a share slightly over 100% is measurement noise
+    double share = parallelism / best;
+    if (share >= 0.95)
+        return "yes, as much as these threads allow";
+    if (share >= 0.85)
+        return std::format("yes, {:.0f}% of the best possible", share * 100.0);
+    if (parallelism >= 1.5)
+        return std::format("yes, but only {:.0f}% of the best possible; scheduling overhead or busy cores", share * 100.0);
+    if (parallelism >= 1.1)
+        return "only slightly; thread overhead dominates (try more iterations, or a Release build)";
+    return "NO, stations ran one at a time";
 }
 
 int main(int argc, char** argv)
@@ -402,12 +434,20 @@ int main(int argc, char** argv)
         params.Iterations = ParseOr(argv[2], params.Iterations);
     }
 
-    unsigned threads = std::thread::hardware_concurrency();
+    // Rail's default is half the hardware threads; set it explicitly so the output knows the count
+    int hardwareThreads = static_cast<int>(std::thread::hardware_concurrency());
+    int threads = std::max(1, hardwareThreads / 2);
+    if (argc > 3)
+    {
+        threads = std::min(ParseOr(argv[3], threads), std::max(1, hardwareThreads));
+    }
 
     std::println("Rail parallel example");
     std::println("=====================");
-    std::println("Settings: {} ticks per layout, {} events per tick, {} iterations of work per event, {} hardware threads",
-                 ticks, params.EventsPerTick, params.Iterations, threads);
+    std::println("Settings: {} ticks per layout, {} events per tick, {} iterations of work per event",
+                 ticks, params.EventsPerTick, params.Iterations);
+    std::println("Threads:  {} (the thread calling Tick + {} worker{}), out of {} hardware threads",
+                 threads, threads - 1, threads - 1 == 1 ? "" : "s", hardwareThreads);
 #ifndef NDEBUG
     std::println("Note:     Debug build. Correctness checks are valid, but timings are slow and only rough;");
     std::println("          build in Release for meaningful parallelism numbers.");
@@ -419,6 +459,8 @@ int main(int argc, char** argv)
     std::println("               corrupted event makes this FAIL.");
     std::println("  Parallelism  time spent inside stations / wall-clock time of the tick.");
     std::println("               1.0x = one station at a time, 4.0x = four stations at once on average.");
+    std::println("               With {} threads, N heavy stations need ceil(N / {}) rounds, so the best", threads, threads);
+    std::println("               possible is N / rounds.");
 
     struct Row
     {
@@ -430,10 +472,11 @@ int main(int argc, char** argv)
     int index = 1;
     for (const Layout& layout : Layouts)
     {
-        Result result = Run(layout, params, ticks);
+        Result result = Run(layout, params, ticks, threads);
         rows.push_back({&layout, result});
 
-        double ideal = std::min(layout.IdealParallelism, static_cast<double>(threads));
+        double best = BestParallelism(layout, threads);
+        int rounds = (layout.HeavyAtOnce + threads - 1) / threads;
 
         std::println("");
         std::println("[{}/{}] {}", index++, std::size(Layouts), layout.Name);
@@ -441,8 +484,20 @@ int main(int argc, char** argv)
         std::println("  Expected     {}", layout.Expectation);
         std::println("  Time         {} per tick, of which {} was spent inside stations",
                      FormatTime(result.WallNs), FormatTime(result.BusyNs));
-        std::println("  Parallelism  {:.2f}x (best possible here: {:.1f}x)", result.Parallelism(), ideal);
-        std::println("  Overlapped?  {}", ParallelismVerdict(layout, result.Parallelism()));
+        std::println("  Threads      {} of {} used{}", result.ThreadsUsed, threads,
+                     result.UsedTickingThread ? ", including the thread calling Tick" : "");
+        if (layout.HeavyAtOnce > 1)
+        {
+            std::println("  Parallelism  {:.2f}x, best possible {:.1f}x ({} heavy stations on {} thread{} take {} round{})",
+                         result.Parallelism(), best, layout.HeavyAtOnce, threads, threads == 1 ? "" : "s", rounds,
+                         rounds == 1 ? "" : "s");
+        }
+        else
+        {
+            std::println("  Parallelism  {:.2f}x, best possible 1.0x (the workers depend on each other)",
+                         result.Parallelism());
+        }
+        std::println("  Overlapped?  {}", ParallelismVerdict(layout, result.Parallelism(), best));
         if (result.Correct())
         {
             std::println("  Correctness  PASS, checksum {:#018x} matches the plain loop", result.Checksum);
@@ -460,11 +515,12 @@ int main(int argc, char** argv)
     std::println("");
     std::println("Summary");
     std::println("=======");
-    std::println("  {:<36} {:>12} {:>8} {:>13}", "layout", "parallelism", "ideal", "correctness");
+    std::println("  {} threads", threads);
+    std::println("  {:<36} {:>12} {:>8} {:>8} {:>13}", "layout", "parallelism", "best", "threads", "correctness");
     for (const Row& row : rows)
     {
-        std::println("  {:<36} {:>11.2f}x {:>7.1f}x {:>13}", row.Layout->Name, row.Result.Parallelism(),
-                     std::min(row.Layout->IdealParallelism, static_cast<double>(threads)),
+        std::println("  {:<36} {:>11.2f}x {:>7.1f}x {:>8} {:>13}", row.Layout->Name, row.Result.Parallelism(),
+                     BestParallelism(*row.Layout, threads), std::format("{}/{}", row.Result.ThreadsUsed, threads),
                      row.Result.Correct() ? "PASS" : "FAIL");
     }
     std::println("");

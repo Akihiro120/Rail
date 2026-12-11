@@ -1,11 +1,15 @@
 // Rail benchmark
 //
-// Measures how long Network::Tick takes for common station layouts.
-// Each scenario builds a fresh network, ticks it a few times to warm up, then
-// times a fixed number of ticks. This is repeated several times; the best and
-// median times per tick are reported.
+// Measures how long Network::Tick takes for common station layouts, once on a single thread and once with
+// several threads, so it shows both the raw cost of Rail and whether threading helps or hurts each layout.
 //
-// Usage: Benchmark [ticks] [runs]
+// Each scenario builds a fresh network, ticks it a few times to warm up, then times a fixed number of ticks.
+// This is repeated several times; the median time per tick is reported, with the spread between runs.
+// Every run also sums what its stations consumed. All runs of a scenario must give the same sum, whatever the
+// thread count, so the benchmark doubles as a check that threading didn't drop or duplicate events.
+//
+// Usage: Benchmark [ticks] [runs] [threads]
+// threads is passed to SetNumberOfWorkers and counts the thread calling Tick. Default: half the hardware threads.
 // Build in Release for meaningful numbers: Debug builds keep every RAIL_ASSERT.
 
 #include <Rail.h>
@@ -16,6 +20,7 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -38,7 +43,7 @@ template <int N> struct Stage : public Rail::Event
 
 namespace
 {
-    // everything consumed is added here, so the compiler can't remove the work
+    // what the stations of the current run consumed, so the compiler can't remove the work
     std::uint64_t g_Sink = 0;
 
     // stations in the same stage run at the same time, so they must never write to g_Sink directly. each one sums
@@ -63,6 +68,18 @@ namespace
     private:
         std::uint64_t m_Sum = 0;
     };
+
+    // a deterministic, CPU-bound mix the compiler can't skip
+    std::uint64_t Work(std::uint64_t x, int iterations)
+    {
+        for (int i = 0; i < iterations; ++i)
+        {
+            x ^= x >> 33;
+            x *= 0xff51afd7ed558ccdULL;
+            x ^= x >> 33;
+        }
+        return x;
+    }
 }
 
 // ---- stations ----
@@ -71,8 +88,7 @@ namespace
 class ValueProducer : public Rail::Station
 {
 public:
-    explicit ValueProducer(int count, Rail::EventOrder order = Rail::EventOrder::Continue)
-        : m_Count(count), m_Order(order)
+    explicit ValueProducer(int count) : m_Count(count)
     {
     }
 
@@ -85,9 +101,29 @@ public:
     }
 
 private:
-    Rail::Write<Value> m_ValueOut{this};
+    RAIL_WRITE(m_ValueOut, Value);
     int m_Count;
-    Rail::EventOrder m_Order;
+};
+
+// produces `count` Value events every tick for the next tick
+class DeferredValueProducer : public Rail::Station
+{
+public:
+    explicit DeferredValueProducer(int count) : m_Count(count)
+    {
+    }
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        for (int i = 0; i < m_Count; ++i)
+        {
+            m_ValueOut.Emit(Value{.X = tick.Tick + i});
+        }
+    }
+
+private:
+    RAIL_WRITE_DEFER(m_ValueOut, Value);
+    int m_Count;
 };
 
 // reads every Value through Dispatch and handles it
@@ -104,7 +140,7 @@ public:
     }
 
 private:
-    Rail::Modify<Value> m_ValueIn{this};
+    RAIL_MODIFY(m_ValueIn, Value);
     LocalSink m_Sink;
 };
 
@@ -121,7 +157,7 @@ public:
     }
 
 private:
-    Rail::Read<Value> m_ValueIn{this};
+    RAIL_READ(m_ValueIn, Value);
     LocalSink m_Sink;
 };
 
@@ -144,7 +180,7 @@ public:
     }
 
 private:
-    Rail::Write<Payload> m_PayloadOut{this};
+    RAIL_WRITE(m_PayloadOut, Payload);
     int m_Count;
     std::size_t m_Size;
 };
@@ -162,7 +198,7 @@ public:
     }
 
 private:
-    Rail::Modify<Payload> m_PayloadIn{this};
+    RAIL_MODIFY(m_PayloadIn, Payload);
     LocalSink m_Sink;
 };
 
@@ -183,7 +219,7 @@ public:
     }
 
 private:
-    Rail::Write<Stage<0>> m_StageOut{this};
+    RAIL_WRITE(m_StageOut, Stage<0>);
     int m_Count;
 };
 
@@ -201,8 +237,8 @@ public:
     }
 
 private:
-    Rail::Modify<Stage<N - 1>> m_StageIn{this};
-    Rail::Write<Stage<N>> m_StageOut{this};
+    RAIL_MODIFY(m_StageIn, Stage<N - 1>);
+    RAIL_WRITE(m_StageOut, Stage<N>);
 };
 
 // last stage: consumes Stage<N>
@@ -219,17 +255,45 @@ public:
     }
 
 private:
-    Rail::Modify<Stage<N>> m_StageIn{this};
+    RAIL_MODIFY(m_StageIn, Stage<N>);
     LocalSink m_Sink;
 };
 
-// does nothing; measures the cost of a station on its own
+// does CPU work on its own data and shares nothing, so every HeavyStation can run at the same time
+template <int N> class HeavyStation : public Rail::Station
+{
+public:
+    void OnTick(Rail::TickContext tick) override
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            m_Sink.Add(Work(tick.Tick * 8 + i + N * 0x9E3779B97F4A7C15ULL, 1'000));
+        }
+    }
+
+private:
+    LocalSink m_Sink;
+};
+
+// does nothing; measures the cost of a station on its own. idle stations share nothing, so they share a stage
 template <int N> class IdleStation : public Rail::Station
 {
 public:
     void OnTick(Rail::TickContext) override
     {
     }
+};
+
+// does nothing, but modifies Value, so every ChainedIdleStation conflicts and gets a stage of its own
+template <int N> class ChainedIdleStation : public Rail::Station
+{
+public:
+    void OnTick(Rail::TickContext) override
+    {
+    }
+
+private:
+    RAIL_MODIFY(m_ValueIn, Value);
 };
 
 // ---- harness ----
@@ -243,14 +307,37 @@ namespace
         int Ticks = 2000;
         int WarmupTicks = 100;
         int Runs = 5;
+        int Threads = 1; // used for the threaded column, set in main
+    };
+
+    // timings of one scenario at one thread count
+    struct Timing
+    {
+        double MedianNs = 0.0; // median time per tick
+        double Spread = 0.0;   // (slowest - fastest) / median across runs
+        std::vector<std::uint64_t> Sums;
     };
 
     struct Result
     {
         std::string Name;
+        std::string Note;
         std::uint64_t EventsPerTick = 0; // events produced per tick, across all stations
-        double BestNs = 0.0;             // best time per tick
-        double MedianNs = 0.0;           // median time per tick
+        Timing Single;
+        Timing Threaded;
+
+        // every run, at every thread count, must have consumed exactly the same values
+        bool Consistent() const
+        {
+            std::uint64_t first = Single.Sums.front();
+            auto same = [first](std::uint64_t sum) { return sum == first; };
+            return std::ranges::all_of(Single.Sums, same) && std::ranges::all_of(Threaded.Sums, same);
+        }
+
+        double Speedup() const
+        {
+            return Single.MedianNs / Threaded.MedianNs;
+        }
     };
 
     // adds S<Offset + 0>, S<Offset + 1>, ... so each station has its own type
@@ -260,38 +347,52 @@ namespace
         (network.AddStation<S<Offset + Ns>>(), ...);
     }
 
-    template <typename Setup>
-    Result Measure(std::string name, std::uint64_t eventsPerTick, const Config& config, Setup setup)
+    template <typename Setup> Timing Time(const Config& config, int threads, Setup& setup)
     {
         std::vector<double> samples;
-        samples.reserve(config.Runs);
+        Timing timing;
 
         for (int run = 0; run < config.Runs; ++run)
         {
-            Rail::Network network;
-            setup(network);
-
-            for (int i = 0; i < config.WarmupTicks; ++i)
+            g_Sink = 0;
             {
-                network.Tick(0.0);
-            }
+                Rail::Network network;
+                network.SetNumberOfWorkers(threads);
+                setup(network);
 
-            auto start = Clock::now();
-            for (int i = 0; i < config.Ticks; ++i)
-            {
-                network.Tick(0.0);
-            }
-            auto elapsed = std::chrono::duration<double, std::nano>(Clock::now() - start).count();
+                for (int i = 0; i < config.WarmupTicks; ++i)
+                {
+                    network.Tick(0.0);
+                }
 
-            samples.push_back(elapsed / config.Ticks);
+                auto start = Clock::now();
+                for (int i = 0; i < config.Ticks; ++i)
+                {
+                    network.Tick(0.0);
+                }
+                auto elapsed = std::chrono::duration<double, std::nano>(Clock::now() - start).count();
+
+                samples.push_back(elapsed / config.Ticks);
+            }
+            // the network is destroyed, so every LocalSink has reported
+            timing.Sums.push_back(g_Sink);
         }
 
         std::ranges::sort(samples);
+        timing.MedianNs = samples[samples.size() / 2];
+        timing.Spread = (samples.back() - samples.front()) / timing.MedianNs;
+        return timing;
+    }
+
+    template <typename Setup>
+    Result Measure(std::string name, std::string note, std::uint64_t eventsPerTick, const Config& config, Setup setup)
+    {
         return Result{
             .Name = std::move(name),
+            .Note = std::move(note),
             .EventsPerTick = eventsPerTick,
-            .BestNs = samples.front(),
-            .MedianNs = samples[samples.size() / 2],
+            .Single = Time(config, 1, setup),
+            .Threaded = Time(config, config.Threads, setup),
         };
     }
 
@@ -308,40 +409,44 @@ namespace
         return std::format("{:.1f} ns", ns);
     }
 
-    void PrintHeader()
+    void PrintHeader(const Config& config)
     {
+        std::string threaded = std::format("{} threads", config.Threads);
         std::println(
-            "{:<44} {:>10} {:>12} {:>12} {:>12} {:>12}",
+            "{:<40} {:>7} {:>11} {:>11} {:>8} {:>11} {:>7} {:>6}",
             "scenario",
             "events",
-            "best/tick",
-            "median/tick",
+            "1 thread",
+            threaded,
+            "speedup",
             "per event",
-            "events/s"
+            "spread",
+            "check"
         );
-        std::println("{}", std::string(107, '-'));
+        std::println("{}", std::string(108, '-'));
     }
 
     void PrintResult(const Result& result)
     {
+        // per event cost at the threaded setting, which is what a user gets by default
         std::string perEvent = "-";
-        std::string rate = "-";
         if (result.EventsPerTick > 0)
         {
-            double nsPerEvent = result.BestNs / static_cast<double>(result.EventsPerTick);
-            perEvent = FormatTime(nsPerEvent);
-            rate = std::format("{:.2f} M", 1'000.0 / nsPerEvent);
+            perEvent = FormatTime(result.Threaded.MedianNs / static_cast<double>(result.EventsPerTick));
         }
 
         std::println(
-            "{:<44} {:>10} {:>12} {:>12} {:>12} {:>12}",
+            "{:<40} {:>7} {:>11} {:>11} {:>7.2f}x {:>11} {:>6.0f}% {:>6}",
             result.Name,
             result.EventsPerTick,
-            FormatTime(result.BestNs),
-            FormatTime(result.MedianNs),
+            FormatTime(result.Single.MedianNs),
+            FormatTime(result.Threaded.MedianNs),
+            result.Speedup(),
             perEvent,
-            rate
+            std::max(result.Single.Spread, result.Threaded.Spread) * 100.0,
+            result.Consistent() ? "ok" : "FAIL"
         );
+        std::println("  {}", result.Note);
     }
 
     int ParseOr(std::string_view text, int fallback)
@@ -354,7 +459,10 @@ namespace
 
 int main(int argc, char** argv)
 {
+    int hardwareThreads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+
     Config config;
+    config.Threads = std::max(1, hardwareThreads / 2);
     if (argc > 1)
     {
         config.Ticks = ParseOr(argv[1], config.Ticks);
@@ -363,24 +471,41 @@ int main(int argc, char** argv)
     {
         config.Runs = ParseOr(argv[2], config.Runs);
     }
+    if (argc > 3)
+    {
+        config.Threads = std::min(ParseOr(argv[3], config.Threads), hardwareThreads);
+    }
 
 #ifndef NDEBUG
     std::println("warning: this is a Debug build; numbers include every RAIL_ASSERT and no optimisation\n");
 #endif
-    std::println(
-        "Rail benchmark: {} ticks per run, {} warm-up ticks, best and median of {} runs\n",
-        config.Ticks,
-        config.WarmupTicks,
-        config.Runs
-    );
+    std::println("Rail benchmark");
+    std::println("==============");
+    std::println("{} ticks per run after {} warm-up ticks, median of {} runs", config.Ticks, config.WarmupTicks,
+                 config.Runs);
+    std::println("Each scenario runs on 1 thread, then on {} threads (the thread calling Tick + {} workers), out of {}",
+                 config.Threads, config.Threads - 1, hardwareThreads);
+    std::println("hardware threads. Times are per tick.");
+    std::println("  speedup    1 thread time / {} thread time; below 1.0x, threading costs more than it saves",
+                 config.Threads);
+    std::println("  per event  {} thread time / events per tick", config.Threads);
+    std::println("  spread     (slowest - fastest) / median across runs; above ~10% the numbers are noisy");
+    std::println("  check      every run consumed exactly the same values, on any number of threads\n");
 
-    PrintHeader();
+    PrintHeader(config);
+    std::vector<Result> results;
+    auto report = [&results](Result result)
+    {
+        PrintResult(result);
+        results.push_back(std::move(result));
+    };
 
     // throughput: one producer, one consumer that handles everything
     for (int count : {1, 100, 10'000})
     {
-        PrintResult(Measure(
-            std::format("throughput: 1 producer -> 1 consumer"),
+        report(Measure(
+            std::format("throughput: {} event{}", count, count == 1 ? "" : "s"),
+            "1 producer -> 1 consumer; one station per stage, so both run on the ticking thread",
             count,
             config,
             [count](Rail::Network& network)
@@ -393,8 +518,9 @@ int main(int argc, char** argv)
 
     // fan-out: every observer reads every event
     constexpr int Observers = 16;
-    PrintResult(Measure(
-        std::format("fan-out: 1 producer -> {} observers", Observers),
+    report(Measure(
+        std::format("fan-out: {} observers", Observers),
+        std::format("1 producer -> {} observers that only read, so the observers share one stage", Observers),
         1'000,
         config,
         [](Rail::Network& network)
@@ -406,8 +532,9 @@ int main(int argc, char** argv)
 
     // pipeline: each relay reads the previous stage and produces the next one
     constexpr int Relays = 8;
-    PrintResult(Measure(
-        std::format("pipeline: source -> {} relays -> sink", Relays),
+    report(Measure(
+        std::format("pipeline: {} relays", Relays),
+        std::format("source -> {} relays -> sink, each depending on the one before; no parallelism possible", Relays),
         1'000 * (Relays + 1),
         config,
         [](Rail::Network& network)
@@ -419,20 +546,22 @@ int main(int argc, char** argv)
     ));
 
     // deferred: events are produced for the next tick
-    PrintResult(Measure(
-        "deferred: produce for next tick -> consumer",
+    report(Measure(
+        "deferred: 1,000 events",
+        "RAIL_WRITE_DEFER producer -> consumer; the consumer sees each tick's events on the next tick",
         1'000,
         config,
         [](Rail::Network& network)
         {
-            network.AddStation<ValueProducer>(1'000, Rail::EventOrder::Defer);
+            network.AddStation<DeferredValueProducer>(1'000);
             network.AddStation<ValueConsumer>();
         }
     ));
 
     // payload: move-only events owning a 1 KiB heap buffer each
-    PrintResult(Measure(
-        "payload: 1 KiB move-only events",
+    report(Measure(
+        "payload: 1 KiB events",
+        "1,000 events each owning a heap buffer, moved through the network",
         1'000,
         config,
         [](Rail::Network& network)
@@ -442,20 +571,57 @@ int main(int argc, char** argv)
         }
     ));
 
+    // heavy: real work in stations that share nothing, the case threading is for
+    constexpr int HeavyStations = 8;
+    report(Measure(
+        std::format("heavy: {} independent stations", HeavyStations),
+        std::format("{} stations doing CPU work and sharing nothing; should speed up with more threads",
+                    HeavyStations),
+        0,
+        config,
+        [](Rail::Network& network)
+        {
+            AddEach<HeavyStation, 0>(network, std::make_integer_sequence<int, HeavyStations>{});
+        }
+    ));
+
     // idle: cost of ticking stations that do nothing
     constexpr int IdleStations = 64;
-    Result idle = Measure(
-        std::format("idle: {} empty stations", IdleStations),
+    report(Measure(
+        std::format("idle: {} stations, 1 stage", IdleStations),
+        "empty stations sharing nothing: one stage, handed to the thread pool",
         0,
         config,
         [](Rail::Network& network)
         {
             AddEach<IdleStation, 0>(network, std::make_integer_sequence<int, IdleStations>{});
         }
-    );
-    PrintResult(idle);
-    std::println("\n{} per idle station per tick", FormatTime(idle.BestNs / IdleStations));
+    ));
+    report(Measure(
+        std::format("idle: {} stations, {} stages", IdleStations, IdleStations),
+        "empty stations that all modify the same event: one stage each, run on the ticking thread",
+        0,
+        config,
+        [](Rail::Network& network)
+        {
+            AddEach<ChainedIdleStation, 0>(network, std::make_integer_sequence<int, IdleStations>{});
+        }
+    ));
 
-    // printed so the consumed values are observable
-    std::println("(checksum {})", g_Sink);
+    const Result& oneStage = results[results.size() - 2];
+    const Result& manyStages = results.back();
+    std::println("");
+    std::println("Overhead per idle station per tick:");
+    std::println("  sharing one stage   {} on 1 thread, {} on {} threads", FormatTime(oneStage.Single.MedianNs / IdleStations),
+                 FormatTime(oneStage.Threaded.MedianNs / IdleStations), config.Threads);
+    std::println("  one stage each      {} on 1 thread, {} on {} threads",
+                 FormatTime(manyStages.Single.MedianNs / IdleStations),
+                 FormatTime(manyStages.Threaded.MedianNs / IdleStations), config.Threads);
+
+    bool consistent = std::ranges::all_of(results, [](const Result& result) { return result.Consistent(); });
+    std::println("");
+    std::println("{}", consistent ? "All scenarios consumed the same values on every run and thread count."
+                                  : "Some scenarios consumed DIFFERENT values between runs; see FAIL above.");
+
+    return consistent ? 0 : 1;
 }
