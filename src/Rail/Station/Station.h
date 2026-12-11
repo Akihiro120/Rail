@@ -8,12 +8,29 @@
 
 namespace Rail
 {
+    struct StationMainThreaded
+    {
+    };
+
+    template <typename T>
+    concept IsMainThreaded = requires { typename T::MainThreaded; };
+
+    enum class ThreadingPolicy
+    {
+        Allow,
+        Deny
+    };
+
     class Station
     {
-        template <Concept::IsEvent T> friend class Read;
-        template <Concept::IsEvent T> friend class Write;
-        template <Concept::IsEvent T> friend class Modify;
-        template <Concept::IsEvent T> friend class WriteDefer;
+        template <Concept::IsEvent T>
+        friend class Read;
+        template <Concept::IsEvent T>
+        friend class Write;
+        template <Concept::IsEvent T>
+        friend class Modify;
+        template <Concept::IsEvent T>
+        friend class WriteDefer;
 
         friend class Network;
         friend class PortBase;
@@ -53,6 +70,7 @@ namespace Rail
         std::vector<PortBase*> m_Ports;
         std::vector<IEventBatch*> m_CommitList;
         AccessMap m_AccessMap;
+        bool m_MainThreaded = false;
     };
 
     namespace Concept
@@ -60,4 +78,8 @@ namespace Rail
         template <typename T>
         concept IsStation = std::derived_from<T, ::Rail::Station>;
     }
+
 }
+
+// signal that this station is to be ran only on the main thread
+#define RAIL_MAIN_THREADED() using MainThreaded = Rail::StationMainThreaded

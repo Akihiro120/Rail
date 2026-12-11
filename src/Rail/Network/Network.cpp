@@ -43,19 +43,34 @@ namespace Rail
             {
                 if (m_Stations[stationId]->IsActive())
                 {
-                    m_ThreadPool.QueueWork(
-                        [this, stationId, dt]()
-                        {
-                            this->m_Stations[stationId]->OnTick(
-                                TickContext{
-                                    .Tick = m_NetworkTick,
-                                    .DeltaTime = dt,
-                                }
-                            );
+                    // run it on the main thread
+                    if (m_Stations[stationId]->m_MainThreaded)
+                    {
+                        m_Stations[stationId]->OnTick(
+                            TickContext{
+                                .Tick = m_NetworkTick,
+                                .DeltaTime = dt,
+                            }
+                        );
+                        this->m_Stations[stationId]->CommitChanges();
+                    }
+                    else
+                    {
+                        // thread it
+                        m_ThreadPool.QueueWork(
+                            [this, stationId, dt]()
+                            {
+                                this->m_Stations[stationId]->OnTick(
+                                    TickContext{
+                                        .Tick = m_NetworkTick,
+                                        .DeltaTime = dt,
+                                    }
+                                );
 
-                            this->m_Stations[stationId]->CommitChanges();
-                        }
-                    );
+                                this->m_Stations[stationId]->CommitChanges();
+                            }
+                        );
+                    }
                 }
             }
 

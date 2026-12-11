@@ -33,6 +33,12 @@ namespace Rail
                 station->m_EventStore = &m_EventStore;
                 station->m_Name = Detail::TypeName<T>();
 
+                if constexpr (IsMainThreaded<T>)
+                {
+                    RAIL_LOG("{} is now main threaded", station->m_Name);
+                    station->m_MainThreaded = true;
+                }
+
                 for (auto& port : station->m_Ports)
                 {
                     port->Bind();
