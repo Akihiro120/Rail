@@ -36,25 +36,25 @@ namespace
     class AttachProducer : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         void OnAttach() override
         {
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 1}));
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 2}));
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 3}));
+            m_PingOut.Emit(Ping{.x = 1});
+            m_PingOut.Emit(Ping{.x = 2});
+            m_PingOut.Emit(Ping{.x = 3});
         }
     };
 
     class TickProducer : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Modify<Ping> m_PingIn{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 10}));
+            m_PingOut.Emit(Ping{.x = 10});
 
             // events produced this turn are staged, so this station doesnt see them yet
             for (const auto& ping : m_PingIn.Dispatch())
@@ -68,7 +68,7 @@ namespace
     class Reader : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
@@ -82,7 +82,7 @@ namespace
     class LaterReader : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
@@ -96,7 +96,7 @@ namespace
     class Doubler : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
@@ -110,7 +110,7 @@ namespace
     class EvenHandler : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
@@ -133,32 +133,32 @@ namespace
     class CopyingProducer : public Rail::Station
     {
     public:
-        Rail::Output<CountingEvent> m_CountingEventOut{this};
+        Rail::Write<CountingEvent> m_CountingEventOut{this};
 
         void OnAttach() override
         {
             CountingEvent event(5);
-            m_CountingEventOut.Produce(Rail::CreateTicket(event));
+            m_CountingEventOut.Emit(event);
         }
     };
 
     class MovingProducer : public Rail::Station
     {
     public:
-        Rail::Output<CountingEvent> m_CountingEventOut{this};
+        Rail::Write<CountingEvent> m_CountingEventOut{this};
 
         void OnAttach() override
         {
             CountingEvent event(5);
-            m_CountingEventOut.Produce(Rail::CreateTicket(std::move(event)));
-            m_CountingEventOut.Produce(Rail::CreateTicket(CountingEvent(6)));
+            m_CountingEventOut.Emit(std::move(event));
+            m_CountingEventOut.Emit(CountingEvent(6));
         }
     };
 
     class CountingReader : public Rail::Station
     {
     public:
-        Rail::Input<CountingEvent> m_CountingEventIn{this};
+        Rail::Modify<CountingEvent> m_CountingEventIn{this};
 
         void OnTick(Rail::TickContext tick) override
         {
@@ -202,13 +202,8 @@ TEST_F(StationTest, ActivationControls)
 
 TEST_F(StationTest, EventsProducedOnAttachAreDispatchedOnFirstTick)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<AttachProducer>();
-            railing.AddStation<Reader>();
-        }
-    );
+    network.AddStation<AttachProducer>();
+    network.AddStation<Reader>();
     network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{1, 2, 3}));
@@ -216,12 +211,7 @@ TEST_F(StationTest, EventsProducedOnAttachAreDispatchedOnFirstTick)
 
 TEST_F(StationTest, DispatchWithNoEventsIsEmpty)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Reader>();
-        }
-    );
+    network.AddStation<Reader>();
     network.Tick(0.0);
 
     EXPECT_TRUE(Observed::Seen.empty());
@@ -229,14 +219,9 @@ TEST_F(StationTest, DispatchWithNoEventsIsEmpty)
 
 TEST_F(StationTest, ProducedEventsAreVisibleToLaterStationsOnly)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Reader>();
-            railing.AddStation<TickProducer>();
-            railing.AddStation<LaterReader>();
-        }
-    );
+    network.AddStation<Reader>();
+    network.AddStation<TickProducer>();
+    network.AddStation<LaterReader>();
     network.Tick(0.0);
 
     EXPECT_TRUE(Observed::Seen.empty());
@@ -246,14 +231,9 @@ TEST_F(StationTest, ProducedEventsAreVisibleToLaterStationsOnly)
 
 TEST_F(StationTest, MutableChangesAreVisibleToLaterStations)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<AttachProducer>();
-            railing.AddStation<Doubler>();
-            railing.AddStation<Reader>();
-        }
-    );
+    network.AddStation<AttachProducer>();
+    network.AddStation<Doubler>();
+    network.AddStation<Reader>();
     network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{2, 4, 6}));
@@ -261,14 +241,9 @@ TEST_F(StationTest, MutableChangesAreVisibleToLaterStations)
 
 TEST_F(StationTest, HandledEventsAreHiddenFromLaterStations)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<AttachProducer>();
-            railing.AddStation<EvenHandler>();
-            railing.AddStation<LaterReader>();
-        }
-    );
+    network.AddStation<AttachProducer>();
+    network.AddStation<EvenHandler>();
+    network.AddStation<LaterReader>();
     network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{1, 2, 3}));
@@ -277,13 +252,8 @@ TEST_F(StationTest, HandledEventsAreHiddenFromLaterStations)
 
 TEST_F(StationTest, CreateTicketFromLvalueCopiesOnce)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<CopyingProducer>();
-            railing.AddStation<CountingReader>();
-        }
-    );
+    network.AddStation<CopyingProducer>();
+    network.AddStation<CountingReader>();
     network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{5}));
@@ -292,13 +262,8 @@ TEST_F(StationTest, CreateTicketFromLvalueCopiesOnce)
 
 TEST_F(StationTest, MovedEventsAreNeverCopied)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<MovingProducer>();
-            railing.AddStation<CountingReader>();
-        }
-    );
+    network.AddStation<MovingProducer>();
+    network.AddStation<CountingReader>();
     network.Tick(0.0);
 
     EXPECT_EQ(Observed::Seen, (std::vector<int>{5, 6}));

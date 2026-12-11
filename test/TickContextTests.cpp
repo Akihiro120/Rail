@@ -67,12 +67,7 @@ namespace
 
 TEST_F(TickContextTest, FirstTickIsZero)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<StationA>();
-        }
-    );
+    network.AddStation<StationA>();
 
     network.Tick(0.0);
 
@@ -82,12 +77,7 @@ TEST_F(TickContextTest, FirstTickIsZero)
 
 TEST_F(TickContextTest, TickIncrementsOncePerNetworkTick)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<StationA>();
-        }
-    );
+    network.AddStation<StationA>();
 
     for (int i = 0; i < 5; ++i)
     {
@@ -103,14 +93,9 @@ TEST_F(TickContextTest, TickIncrementsOncePerNetworkTick)
 
 TEST_F(TickContextTest, AllStationsShareTheSameTickWithinANetworkTick)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<StationA>();
-            railing.AddStation<StationB>();
-            railing.AddStation<StationC>();
-        }
-    );
+    network.AddStation<StationA>();
+    network.AddStation<StationB>();
+    network.AddStation<StationC>();
 
     network.Tick(0.0);
     network.Tick(0.0);
@@ -128,14 +113,9 @@ TEST_F(TickContextTest, AllStationsShareTheSameTickWithinANetworkTick)
 
 TEST_F(TickContextTest, InactiveStationsDoNotAffectTickCount)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<InactiveStation>();
-            railing.AddStation<StationA>();
-            railing.AddStation<InactiveStation>();
-        }
-    );
+    network.AddStation<InactiveStation>();
+    network.AddStation<StationA>();
+    network.AddStation<InactiveStation>();
 
     network.Tick(0.0);
     network.Tick(0.0);
@@ -158,13 +138,8 @@ TEST_F(TickContextTest, TickKeepsCountingWhileStationIsInactive)
         }
     };
 
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Pausing>();
-            railing.AddStation<StationA>();
-        }
-    );
+    network.AddStation<Pausing>();
+    network.AddStation<StationA>();
 
     // tick 0: Pausing ticks and deactivates, ticks 1-2: only A ticks
     network.Tick(0.0);
@@ -182,12 +157,7 @@ TEST_F(TickContextTest, TickKeepsCountingWhileStationIsInactive)
 
 TEST_F(TickContextTest, DeltaTimeIsPassedThrough)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<StationA>();
-        }
-    );
+    network.AddStation<StationA>();
 
     network.Tick(0.016);
 
@@ -197,12 +167,7 @@ TEST_F(TickContextTest, DeltaTimeIsPassedThrough)
 
 TEST_F(TickContextTest, DeltaTimeReflectsEachTicksValue)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<StationA>();
-        }
-    );
+    network.AddStation<StationA>();
 
     const std::vector<double> deltas = {0.0, 0.5, 1.0 / 60.0, 2.25};
     for (double dt : deltas)
@@ -219,14 +184,9 @@ TEST_F(TickContextTest, DeltaTimeReflectsEachTicksValue)
 
 TEST_F(TickContextTest, AllStationsReceiveTheSameDeltaTime)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<StationA>();
-            railing.AddStation<StationB>();
-            railing.AddStation<StationC>();
-        }
-    );
+    network.AddStation<StationA>();
+    network.AddStation<StationB>();
+    network.AddStation<StationC>();
 
     network.Tick(0.25);
 

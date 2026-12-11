@@ -132,7 +132,7 @@ namespace
     class AttachUsesArgStation : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         explicit AttachUsesArgStation(int value) : m_Value(value)
         {
@@ -141,7 +141,7 @@ namespace
         void OnAttach() override
         {
             Observed::Values.push_back(m_Value);
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = m_Value}));
+            m_PingOut.Emit(Ping{.x = m_Value});
         }
 
     private:
@@ -151,7 +151,7 @@ namespace
     class PingReader : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -203,12 +203,7 @@ namespace
 
 TEST_F(AddStationTest, SingleArgumentIsPassedToConstructor)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ValueStation>(42);
-        }
-    );
+    network.AddStation<ValueStation>(42);
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::Values, (std::vector<int>{42}));
@@ -216,12 +211,7 @@ TEST_F(AddStationTest, SingleArgumentIsPassedToConstructor)
 
 TEST_F(AddStationTest, MultipleArgumentsArePassedInOrder)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ConfiguredStation>(std::string("hello"), 3, true);
-        }
-    );
+    network.AddStation<ConfiguredStation>(std::string("hello"), 3, true);
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::Calls, (std::vector<std::string>{"hello", "hello", "hello"}));
@@ -232,12 +222,7 @@ TEST_F(AddStationTest, ArgumentsCanComeFromOutsideTheRailingLambda)
     const std::string name = "captured";
     const int repeat = 2;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ConfiguredStation>(name, repeat, true);
-        }
-    );
+    network.AddStation<ConfiguredStation>(name, repeat, true);
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::Calls, (std::vector<std::string>{"captured", "captured"}));
@@ -247,12 +232,7 @@ TEST_F(AddStationTest, LvalueReferenceArgumentIsNotCopied)
 {
     int external = 10;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ReferenceStation>(external);
-        }
-    );
+    network.AddStation<ReferenceStation>(external);
 
     // the station sees changes made outside of Rail...
     external = 20;
@@ -267,12 +247,7 @@ TEST_F(AddStationTest, MoveOnlyArgumentIsMovedIn)
 {
     auto resource = std::make_unique<int>(5);
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<OwningStation>(std::move(resource));
-        }
-    );
+    network.AddStation<OwningStation>(std::move(resource));
 
     EXPECT_EQ(resource, nullptr);
 
@@ -282,12 +257,7 @@ TEST_F(AddStationTest, MoveOnlyArgumentIsMovedIn)
 
 TEST_F(AddStationTest, RvalueArgumentIsForwardedWithoutCopying)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<CountingStation>(CountingEvent(1));
-        }
-    );
+    network.AddStation<CountingStation>(CountingEvent(1));
 
     EXPECT_EQ(CountingEvent::s_Copies, 0);
     EXPECT_GT(CountingEvent::s_Moves, 0);
@@ -297,12 +267,7 @@ TEST_F(AddStationTest, LvalueArgumentIsCopiedOnlyOnce)
 {
     CountingEvent value(1);
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<CountingStation>(value);
-        }
-    );
+    network.AddStation<CountingStation>(value);
 
     // one copy into the by-value constructor parameter; AddStation itself adds none
     EXPECT_EQ(CountingEvent::s_Copies, 1);
@@ -310,13 +275,8 @@ TEST_F(AddStationTest, LvalueArgumentIsCopiedOnlyOnce)
 
 TEST_F(AddStationTest, ArgumentsAreAvailableInOnAttach)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<AttachUsesArgStation>(9);
-            railing.AddStation<PingReader>();
-        }
-    );
+    network.AddStation<AttachUsesArgStation>(9);
+    network.AddStation<PingReader>();
 
     // OnAttach ran with the constructor argument
     EXPECT_EQ(Observed::Values, (std::vector<int>{9}));
@@ -326,50 +286,22 @@ TEST_F(AddStationTest, ArgumentsAreAvailableInOnAttach)
     EXPECT_EQ(Observed::Values, (std::vector<int>{9, 9}));
 }
 
-TEST_F(AddStationTest, DuplicateStationWithDifferentArgumentsIsIgnored)
+TEST_F(AddStationTest, DuplicateStationsKeepTheirOwnArguments)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ValueStation>(1);
-            railing.AddStation<ValueStation>(2);
-        }
-    );
+    network.AddStation<ValueStation>(1);
+    network.AddStation<ValueStation>(2);
 
-    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 1);
+    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 0);
 
-    // only the first instance exists, with its own argument
+    // both instances exist, each with its own argument, in the order they were added
     network.Tick(0.0);
-    EXPECT_EQ(Observed::Values, (std::vector<int>{1}));
-}
-
-TEST_F(AddStationTest, RejectedDuplicateDoesNotConsumeMovedArgument)
-{
-    auto first = std::make_unique<int>(1);
-    auto second = std::make_unique<int>(2);
-
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<OwningStation>(std::move(first));
-            railing.AddStation<OwningStation>(std::move(second));
-        }
-    );
-
-    // the duplicate is never constructed, so its argument is left untouched
-    ASSERT_NE(second, nullptr);
-    EXPECT_EQ(*second, 2);
+    EXPECT_EQ(Observed::Values, (std::vector<int>{1, 2}));
 }
 
 TEST_F(AddStationTest, ConstructorRejectingArgumentIsNotAdded)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ValidatingStation>(-1);
-            railing.AddStation<ValueStation>(3);
-        }
-    );
+    network.AddStation<ValidatingStation>(-1);
+    network.AddStation<ValueStation>(3);
 
     EXPECT_EQ(logs.Count(Rail::LogType::Error), 1);
 
@@ -380,13 +312,8 @@ TEST_F(AddStationTest, ConstructorRejectingArgumentIsNotAdded)
 
 TEST_F(AddStationTest, StationCanBeAddedAgainAfterConstructorRejectedArgument)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ValidatingStation>(-1);
-            railing.AddStation<ValidatingStation>(4);
-        }
-    );
+    network.AddStation<ValidatingStation>(-1);
+    network.AddStation<ValidatingStation>(4);
 
     // the failed attempt did not mark the type as already added
     EXPECT_EQ(logs.Count(Rail::LogType::Error), 1);
@@ -398,12 +325,7 @@ TEST_F(AddStationTest, StationCanBeAddedAgainAfterConstructorRejectedArgument)
 
 TEST_F(AddStationTest, DefaultArgumentIsUsedWhenNoneIsGiven)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<DefaultArgStation>();
-        }
-    );
+    network.AddStation<DefaultArgStation>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::Values, (std::vector<int>{7}));
@@ -411,12 +333,7 @@ TEST_F(AddStationTest, DefaultArgumentIsUsedWhenNoneIsGiven)
 
 TEST_F(AddStationTest, ExplicitArgumentOverridesDefault)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<DefaultArgStation>(8);
-        }
-    );
+    network.AddStation<DefaultArgStation>(8);
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::Values, (std::vector<int>{8}));

@@ -34,33 +34,33 @@ namespace DeclTest
     class PingWriter : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
     };
 
     class PongWriter : public Rail::Station
     {
     public:
-        Rail::Output<Pong> m_PongOut{this};
+        Rail::Write<Pong> m_PongOut{this};
     };
 
     class PingReader : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
     };
 
     class PingPongReader : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
-        Rail::Input<Pong> m_PongIn{this};
+        Rail::Read<Ping> m_PingIn{this};
+        Rail::Read<Pong> m_PongIn{this};
     };
 
     class PingSelfLoop : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Read<Ping> m_PingIn{this};
+        Rail::Write<Ping> m_PingOut{this};
     };
 
     class NoPorts : public Rail::Station
@@ -70,7 +70,7 @@ namespace DeclTest
     class ThrowingPingWriter : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         ThrowingPingWriter()
         {
@@ -84,17 +84,18 @@ namespace DeclTest
     class Producer : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
-        Rail::Output<Pong> m_PongOut{this};
+        Rail::Write<Ping> m_PingOut{this};
+        Rail::WriteDefer<Ping> m_PingNext{this};
+        Rail::Write<Pong> m_PongOut{this};
 
         void OnTick(Rail::TickContext) override
         {
             for (int i = 1; i <= 3; ++i)
             {
-                m_PingOut.Produce(Rail::CreateTicket(Ping{.x = i}));
+                m_PingOut.Emit(Ping{.x = i});
             }
-            m_PongOut.Produce(Rail::CreateTicket(Pong{.y = 10}));
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 100}), Rail::EventOrder::Defer);
+            m_PongOut.Emit(Pong{.y = 10});
+            m_PingNext.Emit(Ping{.x = 100});
         }
     };
 
@@ -102,18 +103,18 @@ namespace DeclTest
     class SplitReader : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
-        Rail::Input<Pong> m_PongIn{this};
+        Rail::Read<Ping> m_PingIn{this};
+        Rail::Read<Pong> m_PongIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingIn.Observe())
             {
-                Seen::Pings.push_back(ping->x);
+                Seen::Pings.push_back(ping.x);
             }
-            for (const Pong* pong : m_PongIn.Observe())
+            for (const Pong& pong : m_PongIn.Observe())
             {
-                Seen::Pongs.push_back(pong->y);
+                Seen::Pongs.push_back(pong.y);
             }
         }
     };
@@ -122,7 +123,7 @@ namespace DeclTest
     class EvenHandler : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -140,7 +141,7 @@ namespace DeclTest
     class Doubler : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -155,12 +156,12 @@ namespace DeclTest
     class Counter : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
             Seen::Counts.push_back(m_PingIn.Count());
-            Seen::HasEvents.push_back(m_PingIn.HasEvents());
+            Seen::HasEvents.push_back(m_PingIn.Any());
         }
     };
 
@@ -168,18 +169,18 @@ namespace DeclTest
     class DoubleInput : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_First{this};
-        Rail::Input<Ping> m_Second{this};
+        Rail::Read<Ping> m_First{this};
+        Rail::Read<Ping> m_Second{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : m_First.Observe())
+            for (const Ping& ping : m_First.Observe())
             {
-                Seen::Pings.push_back(ping->x);
+                Seen::Pings.push_back(ping.x);
             }
-            for (const Ping* ping : m_Second.Observe())
+            for (const Ping& ping : m_Second.Observe())
             {
-                Seen::Pongs.push_back(ping->x);
+                Seen::Pongs.push_back(ping.x);
             }
         }
     };
@@ -189,18 +190,18 @@ namespace DeclTest
     class ProducesInConstructor : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         ProducesInConstructor()
         {
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 1}));
+            m_PingOut.Emit(Ping{.x = 1});
         }
     };
 
     class DispatchesInConstructor : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         DispatchesInConstructor()
         {
@@ -214,11 +215,11 @@ namespace DeclTest
     class ObservesInConstructor : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
 
         ObservesInConstructor()
         {
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingIn.Observe())
             {
                 (void)ping;
             }
@@ -228,7 +229,7 @@ namespace DeclTest
     class CountsInConstructor : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
 
         CountsInConstructor()
         {
@@ -240,22 +241,25 @@ namespace DeclTest
 namespace
 {
     template <typename T>
-    concept ValidInput = requires { typename Rail::Input<T>; };
+    concept ValidRead = requires { typename Rail::Read<T>; };
 
     template <typename T>
-    concept ValidOutput = requires { typename Rail::Output<T>; };
+    concept ValidModify = requires { typename Rail::Modify<T>; };
+
+    template <typename T>
+    concept ValidWrite = requires { typename Rail::Write<T>; };
+
+    template <typename T>
+    concept ValidWriteDefer = requires { typename Rail::WriteDefer<T>; };
 
     template <typename Port, typename Event>
-    concept CanProduce = requires(Port& port, Event event) { port.Produce(Rail::CreateTicket(event)); };
+    concept CanProduce = requires(Port& port, Event event) { port.Emit(event); };
 
     template <typename Port>
     concept CanDispatch = requires(Port& port) { port.Dispatch(); };
 
     template <typename Port>
     concept CanObserve = requires(Port& port) { port.Observe(); };
-
-    template <typename... Ts>
-    concept ValidDepsList = requires { typename Rail::DepsList<Ts...>; };
 
     class DeclarationTest : public ::testing::Test
     {
@@ -265,15 +269,23 @@ namespace
             DeclTest::Seen::Reset();
         }
 
-        template <typename... Stations>
-        void Build()
+        // adds the stations, then rebuilds the stages, which is when the railing is validated
+        template <typename... Stations> void Build()
         {
-            network.CreateRailing(
-                [](Rail::NetworkRailing& railing)
+            (network.AddStation<Stations>(), ...);
+            network.GetStages();
+        }
+
+        bool AnyInfoContains(const std::string& text) const
+        {
+            for (const LogEntry& entry : logs.Entries())
+            {
+                if (entry.Type == Rail::LogType::Info && entry.Message.find(text) != std::string::npos)
                 {
-                    (railing.AddStation<Stations>(), ...);
+                    return true;
                 }
-            );
+            }
+            return false;
         }
 
         int Validations() const
@@ -298,8 +310,7 @@ namespace
     };
 
     // adds a single station; used inside death tests
-    template <typename T>
-    void AddStationAlone()
+    template <typename T> void AddStationAlone()
     {
         // route log messages to stderr so the death test can match them
         Rail::Internal::SetLogCallback(
@@ -310,12 +321,7 @@ namespace
         );
 
         Rail::Network network;
-        network.CreateRailing(
-            [](Rail::NetworkRailing& railing)
-            {
-                railing.AddStation<T>();
-            }
-        );
+        network.AddStation<T>();
     }
 }
 
@@ -323,36 +329,61 @@ namespace
 
 TEST(Ports, OnlyEventsCanBePorted)
 {
-    static_assert(ValidInput<Ping>);
-    static_assert(ValidOutput<Ping>);
-    static_assert(!ValidInput<int>);
-    static_assert(!ValidOutput<int>);
+    static_assert(ValidRead<Ping> && ValidModify<Ping> && ValidWrite<Ping> && ValidWriteDefer<Ping>);
+    static_assert(!ValidRead<int> && !ValidModify<int> && !ValidWrite<int> && !ValidWriteDefer<int>);
 }
 
-TEST(Ports, OutputOnlyProducesItsOwnEventType)
+TEST(Ports, WritersOnlyEmitTheirOwnEventType)
 {
-    static_assert(CanProduce<Rail::Output<Ping>, Ping>);
-    static_assert(!CanProduce<Rail::Output<Pong>, Ping>);
+    static_assert(CanProduce<Rail::Write<Ping>, Ping>);
+    static_assert(CanProduce<Rail::WriteDefer<Ping>, Ping>);
+    static_assert(!CanProduce<Rail::Write<Pong>, Ping>);
+    static_assert(!CanProduce<Rail::WriteDefer<Pong>, Ping>);
 }
 
-TEST(Ports, InputHandsOutRefsFromDispatchAndConstPointersFromObserve)
+TEST(Ports, ModifyHandsOutRefsAndReadHandsOutConstReferences)
 {
-    using DispatchRange = decltype(std::declval<Rail::Input<Ping>&>().Dispatch());
-    using ObserveRange = decltype(std::declval<const Rail::Input<Ping>&>().Observe());
+    using DispatchRange = decltype(std::declval<Rail::Modify<Ping>&>().Dispatch());
+    using ObserveRange = decltype(std::declval<const Rail::Read<Ping>&>().Observe());
 
     static_assert(std::ranges::view<DispatchRange>);
     static_assert(std::ranges::view<ObserveRange>);
     static_assert(std::is_same_v<std::ranges::range_value_t<DispatchRange>, Rail::EventRef<Ping>>);
-    static_assert(std::is_same_v<std::ranges::range_value_t<ObserveRange>, const Ping*>);
+    static_assert(std::is_same_v<std::ranges::range_reference_t<ObserveRange>, const Ping&>);
 }
 
-TEST(Ports, InputCannotProduceAndOutputCannotRead)
+TEST(Ports, EachPortOnlyAllowsItsOwnAccess)
 {
-    static_assert(!CanProduce<Rail::Input<Ping>, Ping>);
-    static_assert(!CanDispatch<Rail::Output<Ping>>);
-    static_assert(!CanObserve<Rail::Output<Ping>>);
-    static_assert(CanDispatch<Rail::Input<Ping>>);
-    static_assert(CanObserve<Rail::Input<Ping>>);
+    // Read: observe only
+    static_assert(CanObserve<Rail::Read<Ping>>);
+    static_assert(!CanDispatch<Rail::Read<Ping>>);
+    static_assert(!CanProduce<Rail::Read<Ping>, Ping>);
+
+    // Modify: dispatch only
+    static_assert(CanDispatch<Rail::Modify<Ping>>);
+    static_assert(!CanProduce<Rail::Modify<Ping>, Ping>);
+
+    // Write / WriteDefer: emit only
+    static_assert(!CanDispatch<Rail::Write<Ping>> && !CanObserve<Rail::Write<Ping>>);
+    static_assert(!CanDispatch<Rail::WriteDefer<Ping>> && !CanObserve<Rail::WriteDefer<Ping>>);
+}
+
+TEST(Ports, PortsDeclareTheirAccess)
+{
+    struct Probe : Rail::Station
+    {
+        Rail::Read<Ping> read{this};
+        Rail::Modify<Ping> modify{this};
+        Rail::Write<Ping> write{this};
+        Rail::WriteDefer<Ping> writeDefer{this};
+    } probe;
+
+    EXPECT_EQ(probe.read.Access, Rail::PortAccess::Read);
+    EXPECT_EQ(probe.modify.Access, Rail::PortAccess::Modify);
+    EXPECT_EQ(probe.write.Access, Rail::PortAccess::Write);
+    EXPECT_EQ(probe.writeDefer.Access, Rail::PortAccess::Write);
+    EXPECT_EQ(probe.read.EventType, std::type_index(typeid(Ping)));
+    EXPECT_EQ(probe.read.EventName, "RailTest::Ping");
 }
 
 // ---- runtime behaviour of the ports ----
@@ -430,10 +461,13 @@ TEST_F(DeclarationTest, ReadWithoutAnyWriterFailsValidation)
     EXPECT_TRUE(AnyValidationContains("RailTest::Ping"));
 }
 
-TEST_F(DeclarationTest, ReadWithOnlyALaterWriterFailsValidation)
+TEST_F(DeclarationTest, ReadWithOnlyALaterWriterIsReported)
 {
+    // valid, but the reader only ever sees deferred events, so it is reported as info
     Build<DeclTest::PingReader, DeclTest::PingWriter>();
-    EXPECT_EQ(Validations(), 1);
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_TRUE(AnyInfoContains("DeclTest::PingReader"));
 }
 
 TEST_F(DeclarationTest, WriterOfADifferentEventDoesNotSatisfyRead)
@@ -471,9 +505,9 @@ TEST_F(DeclarationTest, StationsWithoutPortsPassValidation)
     EXPECT_EQ(Validations(), 0);
 }
 
-TEST_F(DeclarationTest, StationReadingItsOwnWriteNeedsAnEarlierWriter)
+TEST_F(DeclarationTest, StationReadingItsOwnWriteNeedsAnotherWriter)
 {
-    // validation only looks at stations before this one, so reading your own write is flagged
+    // validation ignores a station's own ports, so reading your own write is flagged
     Build<DeclTest::PingSelfLoop>();
     EXPECT_EQ(Validations(), 1);
 }
@@ -486,7 +520,7 @@ TEST_F(DeclarationTest, FailedStationDoesNotCountAsWriter)
     EXPECT_EQ(Validations(), 1);
 }
 
-TEST_F(DeclarationTest, WriterFromEarlierCreateRailingCallSatisfiesRead)
+TEST_F(DeclarationTest, WriterAddedBeforeAnEarlierRebuildSatisfiesRead)
 {
     Build<DeclTest::PingWriter>();
     Build<DeclTest::PingReader>();
@@ -494,24 +528,17 @@ TEST_F(DeclarationTest, WriterFromEarlierCreateRailingCallSatisfiesRead)
     EXPECT_EQ(Validations(), 0);
 }
 
-// ---- TypeList utilities ----
-
-TEST(TypeList, DepsListOnlyAcceptsEvents)
+TEST_F(DeclarationTest, ValidationRunsOnTheFirstTick)
 {
-    static_assert(ValidDepsList<>);
-    static_assert(ValidDepsList<Ping, Pong>);
-    static_assert(!ValidDepsList<int>);
-}
+    network.AddStation<DeclTest::PingReader>();
+    EXPECT_EQ(Validations(), 0);
 
-TEST(TypeList, ToDeclaredListKeepsOrderTypesAndNames)
-{
-    auto list = Rail::ToDeclaredList(Rail::DepsList<Ping, Pong>{});
+    network.Tick(0.0);
+    EXPECT_EQ(Validations(), 1);
 
-    ASSERT_EQ(list.size(), 2u);
-    EXPECT_EQ(list[0].TypeIndex, std::type_index(typeid(Ping)));
-    EXPECT_EQ(list[0].EventName, "RailTest::Ping");
-    EXPECT_EQ(list[1].TypeIndex, std::type_index(typeid(Pong)));
-    EXPECT_EQ(list[1].EventName, "RailTest::Pong");
+    // and not again until another station is added
+    network.Tick(0.0);
+    EXPECT_EQ(Validations(), 1);
 }
 
 // ---- using a port before the station is attached ----
@@ -523,7 +550,7 @@ TEST(PortDeathTest, ProducingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::ProducesInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "Produce called before OnAttach"
+        "used a port before it was added to a network"
     );
 }
 
@@ -532,7 +559,7 @@ TEST(PortDeathTest, DispatchingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::DispatchesInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "Dispatch called before OnAttach"
+        "used a port before it was added to a network"
     );
 }
 
@@ -541,7 +568,7 @@ TEST(PortDeathTest, ObservingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::ObservesInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "Observe called before OnAttach"
+        "used a port before it was added to a network"
     );
 }
 
@@ -550,7 +577,7 @@ TEST(PortDeathTest, CountingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::CountsInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "Count called before OnAttach"
+        "used a port before it was added to a network"
     );
 }
 

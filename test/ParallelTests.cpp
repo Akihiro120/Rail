@@ -56,12 +56,12 @@ namespace
         {
             for (int i = 0; i < m_Count; ++i)
             {
-                m_Out.Produce(Rail::CreateTicket(Value<N>{.X = SourceValue(tick.Tick, i)}));
+                m_Out.Emit(Value<N>{.X = SourceValue(tick.Tick, i)});
             }
         }
 
     private:
-        RAIL_OUTPUT(m_Out, Value<N>);
+        RAIL_WRITE(m_Out, Value<N>);
         int m_Count;
     };
 
@@ -74,14 +74,14 @@ namespace
         {
             for (auto value : m_In.Dispatch())
             {
-                m_Out.Produce(Rail::CreateTicket(Value<Out>{.X = RelayValue(value->X)}));
+                m_Out.Emit(Value<Out>{.X = RelayValue(value->X)});
                 value.Handle();
             }
         }
 
     private:
-        RAIL_INPUT(m_In, Value<In>);
-        RAIL_OUTPUT(m_Out, Value<Out>);
+        RAIL_MODIFY(m_In, Value<In>);
+        RAIL_WRITE(m_Out, Value<Out>);
     };
 
     // observes every unhandled Value<N> and records it
@@ -95,14 +95,14 @@ namespace
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Value<N>* value : m_In.Observe())
+            for (const Value<N>& value : m_In.Observe())
             {
-                m_Seen->push_back(value->X);
+                m_Seen->push_back(value.X);
             }
         }
 
     private:
-        RAIL_INPUT(m_In, Value<N>);
+        RAIL_READ(m_In, Value<N>);
         std::vector<int>* m_Seen;
     };
 
@@ -120,7 +120,7 @@ namespace
         }
 
     private:
-        RAIL_INPUT(m_In, Value<N>);
+        RAIL_MODIFY(m_In, Value<N>);
     };
 
     // doubles every Value<N> in place
@@ -137,7 +137,7 @@ namespace
         }
 
     private:
-        RAIL_INPUT(m_In, Value<N>);
+        RAIL_MODIFY(m_In, Value<N>);
     };
 
     // requests an exit on a given tick
@@ -152,12 +152,12 @@ namespace
         {
             if (tick.Tick == m_Tick)
             {
-                m_Exit.Produce(Rail::CreateTicket(Rail::NetworkEvents::Exit{}));
+                m_Exit.Emit(Rail::NetworkEvents::Exit{});
             }
         }
 
     private:
-        RAIL_OUTPUT(m_Exit, Rail::NetworkEvents::Exit);
+        RAIL_WRITE(m_Exit, Rail::NetworkEvents::Exit);
         std::uint64_t m_Tick;
     };
 
@@ -196,11 +196,11 @@ namespace
         void OnTick(Rail::TickContext tick) override
         {
             m_Tracker->Run();
-            m_Out.Produce(Rail::CreateTicket(Value<N>{.X = Id}));
+            m_Out.Emit(Value<N>{.X = Id});
         }
 
     private:
-        RAIL_OUTPUT(m_Out, Value<N>);
+        RAIL_WRITE(m_Out, Value<N>);
         OverlapTracker* m_Tracker;
     };
 
@@ -223,7 +223,7 @@ namespace
         }
 
     private:
-        RAIL_INPUT(m_In, Value<N>);
+        RAIL_MODIFY(m_In, Value<N>);
         OverlapTracker* m_Tracker;
     };
 
@@ -309,25 +309,20 @@ TEST_F(ParallelCorrectness, IndependentPipelinesProduceExactResults)
     std::vector<int> seen0, seen1, seen2, seen3;
 
     // four pipelines that share no event types, so they may all run at once
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0>>(Count);
-            railing.AddStation<Source<10>>(Count);
-            railing.AddStation<Source<20>>(Count);
-            railing.AddStation<Source<30>>(Count);
+    network.AddStation<Source<0>>(Count);
+    network.AddStation<Source<10>>(Count);
+    network.AddStation<Source<20>>(Count);
+    network.AddStation<Source<30>>(Count);
 
-            railing.AddStation<Relay<0, 1>>();
-            railing.AddStation<Relay<10, 11>>();
-            railing.AddStation<Relay<20, 21>>();
-            railing.AddStation<Relay<30, 31>>();
+    network.AddStation<Relay<0, 1>>();
+    network.AddStation<Relay<10, 11>>();
+    network.AddStation<Relay<20, 21>>();
+    network.AddStation<Relay<30, 31>>();
 
-            railing.AddStation<Sink<1>>(&seen0);
-            railing.AddStation<Sink<11>>(&seen1);
-            railing.AddStation<Sink<21>>(&seen2);
-            railing.AddStation<Sink<31>>(&seen3);
-        }
-    );
+    network.AddStation<Sink<1>>(&seen0);
+    network.AddStation<Sink<11>>(&seen1);
+    network.AddStation<Sink<21>>(&seen2);
+    network.AddStation<Sink<31>>(&seen3);
     TickN(Ticks);
 
     std::vector<int> expected;
@@ -348,16 +343,11 @@ TEST_F(ParallelCorrectness, ChainSeesEveryStageInOrder)
     constexpr int Count = 5;
     std::vector<int> seen;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0>>(Count);
-            railing.AddStation<Relay<0, 1>>();
-            railing.AddStation<Relay<1, 2>>();
-            railing.AddStation<Relay<2, 3>>();
-            railing.AddStation<Sink<3>>(&seen);
-        }
-    );
+    network.AddStation<Source<0>>(Count);
+    network.AddStation<Relay<0, 1>>();
+    network.AddStation<Relay<1, 2>>();
+    network.AddStation<Relay<2, 3>>();
+    network.AddStation<Sink<3>>(&seen);
     TickN(Ticks);
 
     std::vector<int> expected;
@@ -376,16 +366,11 @@ TEST_F(ParallelCorrectness, FanOutObserversAllSeeEveryEvent)
     std::vector<int> seen0, seen1, seen2, seen3;
 
     // observers only read, so they may all run at the same time
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0>>(Count);
-            railing.AddStation<Sink<0, 0>>(&seen0);
-            railing.AddStation<Sink<0, 1>>(&seen1);
-            railing.AddStation<Sink<0, 2>>(&seen2);
-            railing.AddStation<Sink<0, 3>>(&seen3);
-        }
-    );
+    network.AddStation<Source<0>>(Count);
+    network.AddStation<Sink<0, 0>>(&seen0);
+    network.AddStation<Sink<0, 1>>(&seen1);
+    network.AddStation<Sink<0, 2>>(&seen2);
+    network.AddStation<Sink<0, 3>>(&seen3);
     TickN(Ticks);
 
     std::vector<int> expected = ExpectedSourceValues(Ticks, Count);
@@ -400,14 +385,9 @@ TEST_F(ParallelCorrectness, WritersOfTheSameTypeKeepInsertionOrder)
     std::vector<int> seen;
 
     // both write Value<0>, so they must run in order and their events must stay in that order
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0, 0>>(3);
-            railing.AddStation<Source<0, 1>>(2);
-            railing.AddStation<Sink<0>>(&seen);
-        }
-    );
+    network.AddStation<Source<0, 0>>(3);
+    network.AddStation<Source<0, 1>>(2);
+    network.AddStation<Sink<0>>(&seen);
     TickN(1);
 
     EXPECT_EQ(seen, (std::vector<int>{0, 1, 2, 0, 1}));
@@ -419,15 +399,10 @@ TEST_F(ParallelCorrectness, HandledEventsAreHiddenFromLaterReaders)
 
     // the consumer and both sinks only read Value<0>, but Handle() changes what later readers see,
     // so the consumer must finish before the second sink runs
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0>>(4);
-            railing.AddStation<Sink<0, 0>>(&before);
-            railing.AddStation<Consumer<0>>();
-            railing.AddStation<Sink<0, 1>>(&after);
-        }
-    );
+    network.AddStation<Source<0>>(4);
+    network.AddStation<Sink<0, 0>>(&before);
+    network.AddStation<Consumer<0>>();
+    network.AddStation<Sink<0, 1>>(&after);
     TickN(10);
 
     EXPECT_EQ(before, ExpectedSourceValues(10, 4));
@@ -439,15 +414,10 @@ TEST_F(ParallelCorrectness, MutationsAreVisibleToLaterReadersOnly)
     std::vector<int> before, after;
 
     // Mutable() changes the event in place, so readers on either side must see a consistent value
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0>>(4);
-            railing.AddStation<Sink<0, 0>>(&before);
-            railing.AddStation<Doubler<0>>();
-            railing.AddStation<Sink<0, 1>>(&after);
-        }
-    );
+    network.AddStation<Source<0>>(4);
+    network.AddStation<Sink<0, 0>>(&before);
+    network.AddStation<Doubler<0>>();
+    network.AddStation<Sink<0, 1>>(&after);
     TickN(10);
 
     std::vector<int> expected = ExpectedSourceValues(10, 4);
@@ -464,14 +434,9 @@ TEST_F(ParallelCorrectness, ExitFromIndependentStationStopsNetwork)
 {
     std::vector<int> seen;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Source<0>>(1);
-            railing.AddStation<ExitOnTick>(3);
-            railing.AddStation<Sink<0>>(&seen);
-        }
-    );
+    network.AddStation<Source<0>>(1);
+    network.AddStation<ExitOnTick>(3);
+    network.AddStation<Sink<0>>(&seen);
 
     int ticks = 0;
     while (network.IsRunning() && ticks < 100)
@@ -491,18 +456,13 @@ TEST_F(ParallelCorrectness, RepeatedRunsAreDeterministic)
     {
         std::vector<int> seen0, seen1;
         Rail::Network network;
-        network.CreateRailing(
-            [&](Rail::NetworkRailing& railing)
-            {
-                railing.AddStation<Source<0, 0>>(8);
-                railing.AddStation<Source<0, 1>>(8);
-                railing.AddStation<Source<10>>(8);
-                railing.AddStation<Relay<0, 1>>();
-                railing.AddStation<Relay<10, 11>>();
-                railing.AddStation<Sink<1>>(&seen0);
-                railing.AddStation<Sink<11>>(&seen1);
-            }
-        );
+        network.AddStation<Source<0, 0>>(8);
+        network.AddStation<Source<0, 1>>(8);
+        network.AddStation<Source<10>>(8);
+        network.AddStation<Relay<0, 1>>();
+        network.AddStation<Relay<10, 11>>();
+        network.AddStation<Sink<1>>(&seen0);
+        network.AddStation<Sink<11>>(&seen1);
         for (int i = 0; i < 30; ++i)
         {
             network.Tick(0.0);
@@ -524,13 +484,8 @@ TEST_F(ParallelSafety, WriterAndReaderNeverOverlap)
 {
     OverlapTracker tracker;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<TrackedSource<0>>(&tracker);
-            railing.AddStation<TrackedSink<0>>(&tracker);
-        }
-    );
+    network.AddStation<TrackedSource<0>>(&tracker);
+    network.AddStation<TrackedSink<0>>(&tracker);
     TickN(20);
 
     EXPECT_FALSE(tracker.Overlapped);
@@ -540,14 +495,9 @@ TEST_F(ParallelSafety, WritersOfTheSameTypeNeverOverlap)
 {
     OverlapTracker tracker;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<TrackedSource<0, 0>>(&tracker);
-            railing.AddStation<TrackedSource<0, 1>>(&tracker);
-            railing.AddStation<TrackedSource<0, 2>>(&tracker);
-        }
-    );
+    network.AddStation<TrackedSource<0, 0>>(&tracker);
+    network.AddStation<TrackedSource<0, 1>>(&tracker);
+    network.AddStation<TrackedSource<0, 2>>(&tracker);
     TickN(20);
 
     EXPECT_FALSE(tracker.Overlapped);
@@ -561,13 +511,8 @@ TEST_F(ParallelSchedule, DISABLED_IndependentStationsRunConcurrently)
     Rendezvous rendezvous(2);
     bool met0 = false, met1 = false;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<RendezvousStation<0>>(&rendezvous, &met0);
-            railing.AddStation<RendezvousStation<1>>(&rendezvous, &met1);
-        }
-    );
+    network.AddStation<RendezvousStation<0>>(&rendezvous, &met0);
+    network.AddStation<RendezvousStation<1>>(&rendezvous, &met1);
     TickN(1);
 
     EXPECT_TRUE(met0);
@@ -579,13 +524,8 @@ TEST_F(ParallelSchedule, DISABLED_IndependentWritersRunConcurrently)
     // writers of different types share nothing, so their trackers must see them overlap
     OverlapTracker tracker;
 
-    network.CreateRailing(
-        [&](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<TrackedSource<0>>(&tracker);
-            railing.AddStation<TrackedSource<10>>(&tracker);
-        }
-    );
+    network.AddStation<TrackedSource<0>>(&tracker);
+    network.AddStation<TrackedSource<10>>(&tracker);
     TickN(20);
 
     EXPECT_TRUE(tracker.Overlapped);

@@ -24,7 +24,7 @@ namespace MoveTest
     class Sink : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
     };
 
     // records its address on attach and on every tick
@@ -39,15 +39,14 @@ namespace MoveTest
         void OnTick(Rail::TickContext) override
         {
             Seen::Addresses.push_back(this);
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 1}));
+            m_PingOut.Emit(Ping{.x = 1});
         }
 
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
     };
 
     // filler stations, so the railing's station list has to grow
-    template <int N>
-    class Filler : public Rail::Station
+    template <int N> class Filler : public Rail::Station
     {
     };
 
@@ -56,27 +55,25 @@ namespace MoveTest
     public:
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingIn.Observe())
             {
-                Seen::Pings.push_back(ping->x);
+                Seen::Pings.push_back(ping.x);
             }
         }
 
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
     };
 }
 
 namespace
 {
     template <typename T>
-    concept CanAddByMoving = requires(Rail::NetworkRailing& railing, T&& station) {
-        railing.AddStation<T>(std::move(station));
-    };
+    concept CanAddByMoving =
+        requires(Rail::Network& network, T&& station) { network.AddStation<T>(std::move(station)); };
 
-    template <int... Ns>
-    void AddFillers(Rail::NetworkRailing& railing, std::integer_sequence<int, Ns...>)
+    template <int... Ns> void AddFillers(Rail::Network& network, std::integer_sequence<int, Ns...>)
     {
-        (railing.AddStation<MoveTest::Filler<Ns>>(), ...);
+        (network.AddStation<MoveTest::Filler<Ns>>(), ...);
     }
 }
 
@@ -100,15 +97,15 @@ TEST(StationOwnership, DerivedStationsCannotBeCopiedOrMoved)
 
 TEST(StationOwnership, PortsCannotBeCopiedOrMoved)
 {
-    static_assert(!std::is_copy_constructible_v<Rail::Input<Ping>>);
-    static_assert(!std::is_copy_assignable_v<Rail::Input<Ping>>);
-    static_assert(!std::is_move_constructible_v<Rail::Input<Ping>>);
-    static_assert(!std::is_move_assignable_v<Rail::Input<Ping>>);
+    static_assert(!std::is_copy_constructible_v<Rail::Read<Ping>>);
+    static_assert(!std::is_copy_assignable_v<Rail::Read<Ping>>);
+    static_assert(!std::is_move_constructible_v<Rail::Read<Ping>>);
+    static_assert(!std::is_move_assignable_v<Rail::Read<Ping>>);
 
-    static_assert(!std::is_copy_constructible_v<Rail::Output<Ping>>);
-    static_assert(!std::is_copy_assignable_v<Rail::Output<Ping>>);
-    static_assert(!std::is_move_constructible_v<Rail::Output<Ping>>);
-    static_assert(!std::is_move_assignable_v<Rail::Output<Ping>>);
+    static_assert(!std::is_copy_constructible_v<Rail::Write<Ping>>);
+    static_assert(!std::is_copy_assignable_v<Rail::Write<Ping>>);
+    static_assert(!std::is_move_constructible_v<Rail::Write<Ping>>);
+    static_assert(!std::is_move_assignable_v<Rail::Write<Ping>>);
 }
 
 TEST(StationOwnership, ExistingStationCannotBeMovedIntoARailing)
@@ -125,17 +122,12 @@ TEST(StationOwnership, StationKeepsItsAddressWhileTheRailingGrows)
     LogCapture logs;
     Rail::Network network;
 
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<MoveTest::AddressRecorder>();
+    network.AddStation<MoveTest::AddressRecorder>();
 
-            // enough stations to force the railing's station list to reallocate
-            AddFillers(railing, std::make_integer_sequence<int, 64>{});
+    // enough stations to force the railing's station list to reallocate
+    AddFillers(network, std::make_integer_sequence<int, 64>{});
 
-            railing.AddStation<MoveTest::PingReader>();
-        }
-    );
+    network.AddStation<MoveTest::PingReader>();
 
     network.Tick(0.0);
     network.Tick(0.0);

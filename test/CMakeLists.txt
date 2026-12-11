@@ -1,14 +1,15 @@
 set (RAIL_TEST_SOURCES
-    EventStoreTests.cpp
+    EventBatchTests.cpp
     StationTests.cpp
     NetworkTests.cpp
     TickContextTests.cpp
     AddStationTests.cpp
     ObserveTests.cpp
-    TicketTests.cpp
+    NameTests.cpp
     DeclarationTests.cpp
     StationMoveTests.cpp
     ParallelTests.cpp
+    ScheduleTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})

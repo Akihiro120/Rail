@@ -42,13 +42,13 @@ namespace
     class Producer : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext) override
         {
             for (int i = 1; i <= 3; ++i)
             {
-                m_PingOut.Produce(Rail::CreateTicket(Ping{.x = i}));
+                m_PingOut.Emit(Ping{.x = i});
             }
         }
     };
@@ -57,26 +57,25 @@ namespace
     class DeferringProducer : public Rail::Station
     {
     public:
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::WriteDefer<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext) override
         {
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 10}), Rail::EventOrder::Defer);
+            m_PingOut.Emit(Ping{.x = 10});
         }
     };
 
     // observes pings into the given list
-    template <std::vector<int>& Out>
-    class Observer : public Rail::Station
+    template <std::vector<int>& Out> class Observer : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingIn.Observe())
             {
-                Out.push_back(ping->x);
+                Out.push_back(ping.x);
             }
         }
     };
@@ -88,7 +87,7 @@ namespace
     class Dispatcher : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -103,7 +102,7 @@ namespace
     class EvenHandler : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -121,7 +120,7 @@ namespace
     class Multiplier : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -136,15 +135,15 @@ namespace
     class ProduceThenObserve : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
-        Rail::Output<Ping> m_PingOut{this};
+        Rail::Read<Ping> m_PingIn{this};
+        Rail::Write<Ping> m_PingOut{this};
 
         void OnTick(Rail::TickContext) override
         {
-            m_PingOut.Produce(Rail::CreateTicket(Ping{.x = 5}));
-            for (const Ping* ping : m_PingIn.Observe())
+            m_PingOut.Emit(Ping{.x = 5});
+            for (const Ping& ping : m_PingIn.Observe())
             {
-                Observed::First.push_back(ping->x);
+                Observed::First.push_back(ping.x);
             }
         }
     };
@@ -153,7 +152,8 @@ namespace
     class HandleThenObserve : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingView{this};
 
         void OnTick(Rail::TickContext) override
         {
@@ -161,9 +161,9 @@ namespace
             {
                 ping.Handle();
             }
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingView.Observe())
             {
-                Observed::First.push_back(ping->x);
+                Observed::First.push_back(ping.x);
             }
         }
     };
@@ -172,13 +172,14 @@ namespace
     class AddressRecorder : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Modify<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingView{this};
 
         void OnTick(Rail::TickContext) override
         {
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingView.Observe())
             {
-                Observed::Addresses.push_back(ping);
+                Observed::Addresses.push_back(&ping);
             }
 
             std::size_t i = 0;
@@ -193,13 +194,13 @@ namespace
     class TypeProbe : public Rail::Station
     {
     public:
-        Rail::Input<Ping> m_PingIn{this};
+        Rail::Read<Ping> m_PingIn{this};
 
         void OnTick(Rail::TickContext) override
         {
             using ObserveRange = decltype(m_PingIn.Observe());
             static_assert(std::ranges::view<ObserveRange>);
-            static_assert(std::is_same_v<std::ranges::range_value_t<ObserveRange>, const Ping*>);
+            static_assert(std::is_same_v<std::ranges::range_reference_t<ObserveRange>, const Ping&>);
 
             // Observe can be called from a const member function
             ObserveFromConst();
@@ -208,9 +209,9 @@ namespace
     private:
         void ObserveFromConst() const
         {
-            for (const Ping* ping : m_PingIn.Observe())
+            for (const Ping& ping : m_PingIn.Observe())
             {
-                Observed::First.push_back(ping->x);
+                Observed::First.push_back(ping.x);
             }
         }
     };
@@ -218,13 +219,8 @@ namespace
 
 TEST_F(ObserveTest, SeesEventsFromEarlierStationsInSameTick)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<FirstObserver>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<FirstObserver>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{1, 2, 3}));
@@ -232,13 +228,8 @@ TEST_F(ObserveTest, SeesEventsFromEarlierStationsInSameTick)
 
 TEST_F(ObserveTest, DoesNotSeeEventsFromLaterStations)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<FirstObserver>();
-            railing.AddStation<Producer>();
-        }
-    );
+    network.AddStation<FirstObserver>();
+    network.AddStation<Producer>();
 
     network.Tick(0.0);
     EXPECT_TRUE(Observed::First.empty());
@@ -250,12 +241,7 @@ TEST_F(ObserveTest, DoesNotSeeEventsFromLaterStations)
 
 TEST_F(ObserveTest, IsEmptyWhenNoEventsExist)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<FirstObserver>();
-        }
-    );
+    network.AddStation<FirstObserver>();
 
     network.Tick(0.0);
     EXPECT_TRUE(Observed::First.empty());
@@ -263,13 +249,8 @@ TEST_F(ObserveTest, IsEmptyWhenNoEventsExist)
 
 TEST_F(ObserveTest, DoesNotSeeOwnUncommittedEvents)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<ProduceThenObserve>();
-            railing.AddStation<SecondObserver>();
-        }
-    );
+    network.AddStation<ProduceThenObserve>();
+    network.AddStation<SecondObserver>();
 
     network.Tick(0.0);
 
@@ -280,14 +261,9 @@ TEST_F(ObserveTest, DoesNotSeeOwnUncommittedEvents)
 
 TEST_F(ObserveTest, SkipsHandledEvents)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<EvenHandler>();
-            railing.AddStation<FirstObserver>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<EvenHandler>();
+    network.AddStation<FirstObserver>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{1, 3}));
@@ -295,14 +271,9 @@ TEST_F(ObserveTest, SkipsHandledEvents)
 
 TEST_F(ObserveTest, StillSeesEventsHandledEarlierInSameStation)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<HandleThenObserve>();
-            railing.AddStation<SecondObserver>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<HandleThenObserve>();
+    network.AddStation<SecondObserver>();
 
     network.Tick(0.0);
 
@@ -313,14 +284,9 @@ TEST_F(ObserveTest, StillSeesEventsHandledEarlierInSameStation)
 
 TEST_F(ObserveTest, DoesNotHandleEvents)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<FirstObserver>();
-            railing.AddStation<Dispatcher>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<FirstObserver>();
+    network.AddStation<Dispatcher>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{1, 2, 3}));
@@ -329,14 +295,9 @@ TEST_F(ObserveTest, DoesNotHandleEvents)
 
 TEST_F(ObserveTest, MultipleObserversSeeTheSameEvents)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<FirstObserver>();
-            railing.AddStation<SecondObserver>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<FirstObserver>();
+    network.AddStation<SecondObserver>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{1, 2, 3}));
@@ -345,14 +306,9 @@ TEST_F(ObserveTest, MultipleObserversSeeTheSameEvents)
 
 TEST_F(ObserveTest, SeesMutationsFromEarlierStations)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<Multiplier>();
-            railing.AddStation<FirstObserver>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<Multiplier>();
+    network.AddStation<FirstObserver>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{10, 20, 30}));
@@ -360,13 +316,8 @@ TEST_F(ObserveTest, SeesMutationsFromEarlierStations)
 
 TEST_F(ObserveTest, PointsAtStoredEvents)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<AddressRecorder>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<AddressRecorder>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::Addresses.size(), 3u);
@@ -374,13 +325,8 @@ TEST_F(ObserveTest, PointsAtStoredEvents)
 
 TEST_F(ObserveTest, SeesDeferredEventsOnNextTick)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<DeferringProducer>();
-            railing.AddStation<FirstObserver>();
-        }
-    );
+    network.AddStation<DeferringProducer>();
+    network.AddStation<FirstObserver>();
 
     network.Tick(0.0);
     EXPECT_TRUE(Observed::First.empty());
@@ -389,28 +335,19 @@ TEST_F(ObserveTest, SeesDeferredEventsOnNextTick)
     EXPECT_EQ(Observed::First, (std::vector<int>{10}));
 }
 
-TEST_F(ObserveTest, YieldsConstPointersAndWorksFromConstMembers)
+TEST_F(ObserveTest, YieldsConstReferencesAndWorksFromConstMembers)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<Producer>();
-            railing.AddStation<TypeProbe>();
-        }
-    );
+    network.AddStation<Producer>();
+    network.AddStation<TypeProbe>();
 
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{1, 2, 3}));
 }
 
-TEST_F(ObserveTest, ObservingUnknownTypeDoesNotCreateBatch)
+TEST_F(ObserveTest, TickingDoesNotCreateBatches)
 {
-    network.CreateRailing(
-        [](Rail::NetworkRailing& railing)
-        {
-            railing.AddStation<FirstObserver>();
-        }
-    );
+    // ports create their batches when the station is added; nothing may create one during a tick
+    network.AddStation<FirstObserver>();
 
     int before = logs.Count(Rail::LogType::Info);
     network.Tick(0.0);
