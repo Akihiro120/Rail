@@ -3,7 +3,6 @@
 #include "Task.h"
 #include <algorithm>
 #include <condition_variable>
-#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -19,7 +18,11 @@ namespace Rail
 
         void CreateThreads()
         {
-            m_Threads.clear();
+            // no point making more threads, we just keep the existing
+            if (!m_Threads.empty())
+            {
+                return;
+            }
 
             // create threads
             for (int i = 0; i < m_NumWorkers; i++)
