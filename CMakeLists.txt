@@ -22,6 +22,7 @@ add_library(Rail STATIC
     src/Rail/Network/Network.cpp
     src/Rail/Station/Station.cpp
     src/Rail/Event/EventStore.cpp
+    src/Rail/Threading/ThreadPool.cpp
 )
 add_library(Rail::Rail ALIAS Rail)
 
