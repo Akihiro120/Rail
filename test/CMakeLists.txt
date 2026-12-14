@@ -10,6 +10,10 @@ set (RAIL_TEST_SOURCES
     StationMoveTests.cpp
     ParallelTests.cpp
     ScheduleTests.cpp
+    StationErrorTests.cpp
+    ParallelObserveTests.cpp
+    ParallelDispatchTests.cpp
+    DataTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})
