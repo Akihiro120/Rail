@@ -8,6 +8,10 @@
 // Every run also sums what its stations consumed. All runs of a scenario must give the same sum, whatever the
 // thread count, so the benchmark doubles as a check that threading didn't drop or duplicate events.
 //
+// The last section times the parallel loops (Data::Parallel, Read::ParallelObserve, Modify::ParallelDispatch) over
+// cheap and expensive elements, and over several chunk sizes. It runs a quarter of the ticks, since its scenarios
+// are heavier.
+//
 // Usage: Benchmark [ticks] [runs] [threads]
 // threads is passed to SetNumberOfWorkers and counts the thread calling Tick. Default: half the hardware threads.
 // Build in Release for meaningful numbers: Debug builds keep every RAIL_ASSERT.
@@ -39,6 +43,13 @@ struct Payload : public Rail::Event
 template <int N> struct Stage : public Rail::Event
 {
     std::uint64_t X = 0;
+};
+
+// carries its index, so a parallel observer can write its result into its own slot
+struct Item : public Rail::Event
+{
+    std::uint64_t X = 0;
+    std::size_t Index = 0;
 };
 
 namespace
@@ -294,6 +305,189 @@ public:
 
 private:
     RAIL_MODIFY(m_ValueIn, Value);
+};
+
+// ---- parallel loops ----
+
+namespace
+{
+    // how much work each element costs
+    enum class Cost
+    {
+        Light, // a single multiply and add, a few nanoseconds
+        Heavy, // 40 rounds of a multiply-xorshift mix, tens of nanoseconds
+    };
+
+    // a chain of 40 dependent multiplies. Adding the round number stops neighbouring xorshifts from cancelling, which
+    // would let the optimiser fold the whole loop into a couple of instructions (Work has that problem at -O3)
+    std::uint64_t HeavyMix(std::uint64_t x)
+    {
+        for (std::uint64_t round = 0; round < 40; ++round)
+        {
+            x = (x ^ (x >> 31)) * 0xbf58476d1ce4e5b9ULL + round;
+        }
+        return x;
+    }
+
+    std::uint64_t Apply(Cost cost, std::uint64_t x)
+    {
+        return cost == Cost::Light ? x * 6364136223846793005ULL + 1442695040888963407ULL : HeavyMix(x);
+    }
+}
+
+// owns `count` numbers and updates every one of them each tick with Data::Parallel
+class DataLoop : public Rail::Station
+{
+public:
+    DataLoop(int count, Cost cost, std::size_t chunkSize) : m_Cost(cost), m_ChunkSize(chunkSize)
+    {
+        m_Values.Reserve(count);
+        for (int i = 0; i < count; ++i)
+        {
+            m_Values.Add(static_cast<std::uint64_t>(i) * 0x9E3779B97F4A7C15ULL);
+        }
+    }
+
+    ~DataLoop() override
+    {
+        // the data is kept between ticks, so the final values depend on every tick that ran
+        for (std::uint64_t value : m_Values)
+        {
+            m_Sink.Add(value);
+        }
+    }
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        Cost cost = m_Cost;
+        m_Values.Parallel(tick, m_ChunkSize, [cost](std::uint64_t& value) { value = Apply(cost, value); });
+    }
+
+private:
+    RAIL_DATA(m_Values, std::uint64_t);
+    Cost m_Cost;
+    std::size_t m_ChunkSize;
+    LocalSink m_Sink;
+};
+
+// the same work as DataLoop, in a plain for loop, as the baseline
+class SerialLoop : public Rail::Station
+{
+public:
+    SerialLoop(int count, Cost cost) : m_Cost(cost)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            m_Values.push_back(static_cast<std::uint64_t>(i) * 0x9E3779B97F4A7C15ULL);
+        }
+    }
+
+    ~SerialLoop() override
+    {
+        for (std::uint64_t value : m_Values)
+        {
+            m_Sink.Add(value);
+        }
+    }
+
+    void OnTick(Rail::TickContext) override
+    {
+        for (std::uint64_t& value : m_Values)
+        {
+            value = Apply(m_Cost, value);
+        }
+    }
+
+private:
+    std::vector<std::uint64_t> m_Values;
+    Cost m_Cost;
+    LocalSink m_Sink;
+};
+
+// emits `count` Items every tick
+class ItemProducer : public Rail::Station
+{
+public:
+    explicit ItemProducer(int count) : m_Count(count)
+    {
+    }
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        for (int i = 0; i < m_Count; ++i)
+        {
+            m_Out.Emit(Item{.X = tick.Tick * 1'000'003ULL + static_cast<std::uint64_t>(i), .Index = static_cast<std::size_t>(i)});
+        }
+    }
+
+private:
+    RAIL_WRITE(m_Out, Item);
+    int m_Count;
+};
+
+// reads every Item with ParallelObserve, writing each result into its own slot
+class ObserveLoop : public Rail::Station
+{
+public:
+    ObserveLoop(int count, Cost cost) : m_Results(count), m_Cost(cost)
+    {
+    }
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        m_In.ParallelObserve(
+            tick, 0, [this](const Item& item) { m_Results[item.Index] = Apply(m_Cost, item.X); }
+        );
+
+        // summed on the station's own thread, after the loop
+        for (std::uint64_t result : m_Results)
+        {
+            m_Sink.Add(result);
+        }
+    }
+
+private:
+    RAIL_READ(m_In, Item);
+    std::vector<std::uint64_t> m_Results;
+    Cost m_Cost;
+    LocalSink m_Sink;
+};
+
+// changes every Item in place with ParallelDispatch
+class DispatchLoop : public Rail::Station
+{
+public:
+    explicit DispatchLoop(Cost cost) : m_Cost(cost)
+    {
+    }
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        m_In.ParallelDispatch(
+            tick, 0, [this](Rail::EventRef<Item> item) { item.Mutable().X = Apply(m_Cost, item->X); }
+        );
+    }
+
+private:
+    RAIL_MODIFY(m_In, Item);
+    Cost m_Cost;
+};
+
+// consumes the Items a DispatchLoop changed
+class ItemConsumer : public Rail::Station
+{
+public:
+    void OnTick(Rail::TickContext) override
+    {
+        for (const Item& item : m_In.Observe())
+        {
+            m_Sink.Add(item.X);
+        }
+    }
+
+private:
+    RAIL_READ(m_In, Item);
+    LocalSink m_Sink;
 };
 
 // ---- harness ----
@@ -617,6 +811,93 @@ int main(int argc, char** argv)
     std::println("  one stage each      {} on 1 thread, {} on {} threads",
                  FormatTime(manyStages.Single.MedianNs / IdleStations),
                  FormatTime(manyStages.Threaded.MedianNs / IdleStations), config.Threads);
+
+    // ---- parallel loops ----
+
+    Config loops = config;
+    loops.Ticks = std::max(1, config.Ticks / 4);
+    loops.WarmupTicks = std::max(1, config.WarmupTicks / 4);
+
+    std::println("");
+    std::println("Parallel loops ({} ticks per run). One station loops over its elements; compare the 1 thread column", loops.Ticks);
+    std::println("with the plain loop to see the cost of the loop itself, and the speedup to see what the workers add.");
+    std::println("Light elements cost a few ns, heavy ones tens of ns.\n");
+    PrintHeader(config);
+
+    static constexpr int Elements = 100'000;
+    static constexpr int HeavyElements = 20'000;
+    static constexpr int Events = 20'000;
+
+    report(Measure(
+        std::format("plain loop: {} light", Elements),
+        "a std::vector updated in a for loop, no parallel loop; the baseline",
+        Elements,
+        loops,
+        [](Rail::Network& network) { network.AddStation<SerialLoop>(Elements, Cost::Light); }
+    ));
+    report(Measure(
+        std::format("Data::Parallel: {} light", Elements),
+        "the same work with Data::Parallel and the default chunk size",
+        Elements,
+        loops,
+        [](Rail::Network& network) { network.AddStation<DataLoop>(Elements, Cost::Light, 0); }
+    ));
+    report(Measure(
+        std::format("plain loop: {} heavy", HeavyElements),
+        "a std::vector updated in a for loop; the baseline",
+        HeavyElements,
+        loops,
+        [](Rail::Network& network) { network.AddStation<SerialLoop>(HeavyElements, Cost::Heavy); }
+    ));
+    report(Measure(
+        std::format("Data::Parallel: {} heavy", HeavyElements),
+        "the same work with Data::Parallel; this is where the workers should pay off",
+        HeavyElements,
+        loops,
+        [](Rail::Network& network) { network.AddStation<DataLoop>(HeavyElements, Cost::Heavy, 0); }
+    ));
+    report(Measure(
+        "Data::Parallel: 64 light",
+        "fits in one chunk, so it runs inline; shows the cost of a loop too small to split",
+        64,
+        loops,
+        [](Rail::Network& network) { network.AddStation<DataLoop>(64, Cost::Light, 0); }
+    ));
+
+    for (std::size_t chunkSize : {std::size_t{16}, std::size_t{256}, std::size_t{4'096}})
+    {
+        report(Measure(
+            std::format("Data::Parallel: {} light, chunk {}", Elements, chunkSize),
+            "the light loop with a fixed chunk size; too small and handing out chunks dominates",
+            Elements,
+            loops,
+            [chunkSize](Rail::Network& network) { network.AddStation<DataLoop>(Elements, Cost::Light, chunkSize); }
+        ));
+    }
+
+    report(Measure(
+        std::format("ParallelObserve: {} heavy events", Events),
+        "a producer, then a reader that does heavy work per event with ParallelObserve",
+        Events,
+        loops,
+        [](Rail::Network& network)
+        {
+            network.AddStation<ItemProducer>(Events);
+            network.AddStation<ObserveLoop>(Events, Cost::Heavy);
+        }
+    ));
+    report(Measure(
+        std::format("ParallelDispatch: {} heavy events", Events),
+        "a producer, a modifier changing every event with ParallelDispatch, then a consumer",
+        Events,
+        loops,
+        [](Rail::Network& network)
+        {
+            network.AddStation<ItemProducer>(Events);
+            network.AddStation<DispatchLoop>(Cost::Heavy);
+            network.AddStation<ItemConsumer>();
+        }
+    ));
 
     bool consistent = std::ranges::all_of(results, [](const Result& result) { return result.Consistent(); });
     std::println("");
