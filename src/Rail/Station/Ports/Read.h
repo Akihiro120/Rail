@@ -1,13 +1,18 @@
 #pragma once
 #include "PortBase.h"
+#include "Rail/Details/ParallelGuard.h"
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/Event.h"
 #include "Rail/Station/Station.h"
+#include "Rail/Threading/ParallelFor.h"
+#include <exception>
+#include <mutex>
 #include <ranges>
 #include <utility>
 
 namespace Rail
 {
+
     template <Concept::IsEvent T>
     class Read : public PortBase
     {
@@ -36,6 +41,81 @@ namespace Rail
                                                          );
         }
 
+        template <typename Func>
+        struct ObserverParallelState
+        {
+            Func& fn;
+            std::span<EventSlot<T>> slots;
+            std::size_t chunkSize;
+            std::mutex ExeceptionMutex;
+            std::exception_ptr Exceptions;
+        };
+
+        template <typename Func>
+        static void ParallelPerEvent(void* context, std::size_t chunkIndex)
+        {
+            if (context == nullptr)
+            {
+                return;
+            }
+
+            ObserverParallelState<Func>* state = static_cast<ObserverParallelState<Func>*>(context);
+
+            try
+            {
+                std::size_t start = chunkIndex * state->chunkSize;
+                std::size_t end = std::min(start + state->chunkSize, state->slots.size());
+
+                Detail::ParallelGuard guard;
+                for (std::size_t i = start; i < end; i++)
+                {
+                    EventSlot<T>& slot = state->slots[i];
+                    if (!slot.Handled)
+                    {
+                        (state->fn)(std::as_const(slot.Event));
+                    }
+                }
+            }
+            catch (...)
+            {
+                std::lock_guard<std::mutex> lock(state->ExeceptionMutex);
+                if (!state->Exceptions)
+                {
+                    state->Exceptions = std::current_exception();
+                }
+
+                return;
+            }
+        }
+
+        // parallel
+        template <typename Func>
+        void ParallelObserve(const TickContext& tick, std::size_t reqSize, Func&& func)
+        {
+            auto [numChunks, chunkSize] = CalculateChunkCount(m_Batch->GetCurrentSlots().size(), reqSize);
+            auto state = ObserverParallelState<Func>{
+                .fn = func,
+                .slots = m_Batch->GetCurrentSlots(),
+                .chunkSize = chunkSize,
+            };
+
+            ParallelFor(
+                tick,
+                m_Batch->GetCurrentSlots().size(),
+                numChunks,
+                Job{
+                    .JobFunction = ParallelPerEvent<Func>,
+                    .Context = &state,
+                    .Index = 0,
+                }
+            );
+
+            if (state.Exceptions != nullptr)
+            {
+                std::rethrow_exception(state.Exceptions);
+            }
+        }
+
         bool Any() const
         {
             RAIL_ASSERT(p_Station->m_EventStore, "HasEvents called before OnAttach?");
@@ -49,6 +129,11 @@ namespace Rail
             RAIL_ASSERT(p_Station->m_EventStore, "Count called before OnAttach?");
 
             return m_Batch->Count();
+        }
+
+        const T& operator[](std::size_t index) const
+        {
+            return m_Batch[index];
         }
 
     private:

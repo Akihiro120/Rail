@@ -13,13 +13,23 @@ namespace Rail
 
         void operator()() const
         {
-            StationPtr->OnTick(
-                TickContext{
-                    .Tick = Tick,
-                    .DeltaTime = DeltaTime,
-                }
-            );
-            StationPtr->CommitChanges();
+            try
+            {
+                StationPtr->OnTick(
+                    TickContext{
+                        .Tick = Tick,
+                        .DeltaTime = DeltaTime,
+                    }
+                );
+                StationPtr->CommitChanges();
+            }
+            catch (const std::exception& e)
+            {
+                RAIL_ERROR("{}", e.what());
+                RAIL_LOG("Error found for station {}, deactivating station", StationPtr->GetName());
+                StationPtr->RollbackChanges();
+                StationPtr->Deactivate();
+            }
         }
     };
 }

@@ -8,7 +8,8 @@
 namespace Rail
 {
     // a slot handle that contains the event itself, and its state(Handled)
-    template <typename T> struct EventSlot
+    template <typename T>
+    struct EventSlot
     {
         T Event;
         bool Handled = false;
@@ -26,7 +27,8 @@ namespace Rail
     };
 
     // this holds the events of a specific type
-    template <typename T> class EventBatch : public IEventBatch
+    template <typename T>
+    class EventBatch : public IEventBatch
     {
         friend class EventStore;
 
@@ -115,6 +117,11 @@ namespace Rail
             return std::ranges::count_if(m_CurrentEvents, IsUnhandled);
         }
 
+        std::span<EventSlot<T>> GetCurrentSlots()
+        {
+            return m_CurrentEvents;
+        }
+
         // read-only queries over the current (committed) events; these never create a batch
         auto Unhandled() const
         {
@@ -124,6 +131,16 @@ namespace Rail
         auto Unhandled()
         {
             return m_CurrentEvents | std::views::filter(IsUnhandled);
+        }
+
+        T& operator[](std::size_t index)
+        {
+            return m_CurrentEvents[index];
+        }
+
+        const T& operator[](std::size_t index) const
+        {
+            return m_CurrentEvents[index];
         }
 
     private:

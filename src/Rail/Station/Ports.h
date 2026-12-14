@@ -24,6 +24,8 @@
         this                                                                                                           \
     }
 
+#define RAIL_DATA(name, ...) Rail::Data<__VA_ARGS__> name
+
 #define RAIL_WRITE(name, ...)                                                                                          \
     Rail::Write<__VA_ARGS__> name                                                                                      \
     {                                                                                                                  \

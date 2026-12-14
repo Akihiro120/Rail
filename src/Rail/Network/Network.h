@@ -2,14 +2,22 @@
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/EventStore.h"
 #include "Rail/Station/Station.h"
+#include "Rail/Threading/Job.h"
 #include "Rail/Threading/ThreadPool.h"
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <memory>
 #include <vector>
 
 namespace Rail
 {
+    struct Stage
+    {
+        std::vector<std::size_t> ThreadedStages;
+        std::vector<std::size_t> MainThreadedStages;
+    };
+
     class Network
     {
         friend class Task;
@@ -78,20 +86,54 @@ namespace Rail
         void SetNumberOfWorkers(std::size_t num);
 
     private:
+        static void RunStation(void* ctx, std::size_t index)
+        {
+            Network* network = static_cast<Network*>(ctx);
+            TickContext tick = network->m_Tick;
+            auto& station = network->m_Stations[index];
+            try
+            {
+                if (station->m_MainThreaded)
+                {
+
+                    tick.m_ThreadPool = nullptr;
+                }
+                else
+                {
+                    tick.m_ThreadPool = &network->m_ThreadPool;
+                }
+                station->OnTick(tick);
+                station->CommitChanges();
+            }
+            catch (const std::exception& e)
+            {
+                RAIL_ERROR("{}", e.what());
+                station->RollbackChanges();
+                station->Deactivate();
+            }
+            catch (...)
+            {
+                RAIL_LOG("Error caught at {}, deactivating station", station->GetName());
+                station->RollbackChanges();
+                station->Deactivate();
+            }
+        }
+
         void TickNetwork();
         void Validate();
         void BuildStages();
         bool Conflicts(const AccessMap& a, const AccessMap& b);
 
-        std::vector<std::vector<std::size_t>> m_Stages;
+        std::vector<Stage> m_Stages;
         bool m_StagesDirty = true;
 
         EventStore m_EventStore;
         std::vector<std::unique_ptr<Station>> m_Stations;
 
         bool m_Running = true;
-        std::uint64_t m_NetworkTick = 0;
+        TickContext m_Tick;
 
+        std::vector<Job> m_Jobs;
         ThreadPool m_ThreadPool;
     };
 }

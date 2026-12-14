@@ -1,5 +1,6 @@
 #pragma once
 #include "PortBase.h"
+#include "Rail/Details/ParallelGuard.h"
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/Event.h"
 #include "Rail/Station/Station.h"
@@ -29,6 +30,7 @@ namespace Rail
         void Emit(T&& event)
         {
             RAIL_ASSERT(p_Station->m_EventStore, "Produce called before OnAttach?");
+            RAIL_ASSERT(!Detail::t_InParallelLoop, "Emit called inside a parallel loop");
 
             // NOTE: do something with this metadata later
             // event.Meta.Sender = p_Station->m_Name;

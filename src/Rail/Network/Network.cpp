@@ -1,7 +1,6 @@
 #include "Network.h"
 #include "NetworkEvents.h"
 #include "Rail/Station/Station.h"
-#include "Rail/Threading/Task.h"
 #include <ranges>
 #include <typeindex>
 
@@ -34,6 +33,9 @@ namespace Rail
 
     void Network::Tick(double dt)
     {
+        // set the tick
+        m_Tick.DeltaTime = dt;
+
         // rebuild stages if dirty
         if (m_StagesDirty)
         {
@@ -46,41 +48,55 @@ namespace Rail
 
         for (const auto& stage : m_Stages)
         {
-            for (int stationId : stage)
+            if (stage.ThreadedStages.empty() && stage.MainThreadedStages.empty())
+            {
+                continue;
+            }
+
+            std::atomic<std::size_t> stageCounter;
+            for (std::size_t stationId : stage.ThreadedStages)
             {
                 if (m_Stations[stationId]->IsActive())
                 {
                     // PERF: Run stages with a single station on the main thread
                     // PERF: Allow the main thread to work instead of just waiting
-                    Task task = {
-                        .StationPtr = m_Stations[stationId].get(),
-                        .DeltaTime = dt,
-                        .Tick = m_NetworkTick,
-                    };
-
-                    // run it on the main thread
-                    if (m_Stations[stationId]->m_MainThreaded || stage.size() <= 1)
-                    {
-                        m_ThreadPool.QueueSingleThreadedWork(std::move(task));
-                    }
-                    else
-                    {
-                        // thread it
-                        m_ThreadPool.QueueMultithreadedWork(std::move(task));
-                    }
+                    m_Jobs.push_back(
+                        Job{
+                            .JobFunction = RunStation,
+                            .Counter = &stageCounter,
+                            .Context = this,
+                            .Index = stationId,
+                        }
+                    );
                 }
             }
 
-            m_ThreadPool.BeginWork();
-            m_ThreadPool.Wait();
+            if (!stage.ThreadedStages.empty())
+            {
+                stageCounter.store(m_Jobs.size());
+                m_ThreadPool.SubmitJobs(m_Jobs);
+            }
+
+            for (std::size_t stationId : stage.MainThreadedStages)
+            {
+                if (m_Stations[stationId]->IsActive())
+                {
+                    RunStation(this, stationId);
+                }
+            }
+
+            if (!stage.ThreadedStages.empty())
+            {
+                m_Jobs.clear();
+                m_ThreadPool.Wait(&stageCounter);
+            }
         }
 
         TickNetwork();
 
         // clear events
         m_EventStore.Clear();
-
-        m_NetworkTick++;
+        m_Tick.Tick += 1;
     }
 
     void Network::TickNetwork()
@@ -88,7 +104,6 @@ namespace Rail
         // watch for exit event
         if (m_EventStore.GetOrCreateBatch<NetworkEvents::Exit>().Any())
         {
-            m_ThreadPool.Stop();
             Exit();
         }
     }
@@ -301,7 +316,24 @@ namespace Rail
         m_Stages.assign(stageCount, {});
         for (int i = 0; i < m_Stations.size(); i++)
         {
-            m_Stages[stageOf[i]].push_back(i);
+            if (m_Stations[i]->m_MainThreaded)
+            {
+                m_Stages[stageOf[i]].MainThreadedStages.push_back(i);
+                continue;
+            }
+            m_Stages[stageOf[i]].ThreadedStages.push_back(i);
+        }
+
+        // move single station stages to the main thread
+        for (int i = 0; i < m_Stages.size(); i++)
+        {
+            if (m_Stages[i].ThreadedStages.size() == 1)
+            {
+                // this threaded stage has a single station
+                // move it to main thread
+                m_Stages[i].MainThreadedStages.push_back(m_Stages[i].ThreadedStages[0]);
+                m_Stages[i].ThreadedStages.clear();
+            }
         }
 
         RAIL_LOG("Stage graph built");
@@ -309,6 +341,6 @@ namespace Rail
 
     void Network::SetNumberOfWorkers(std::size_t num)
     {
-        m_ThreadPool.SetNumWorkers(num);
+        m_ThreadPool.CreateThreads(num);
     }
 }

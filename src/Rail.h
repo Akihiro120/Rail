@@ -10,6 +10,7 @@
 #include "Rail/Event/Ticket.h"     // IWYU pragma: export
 
 #include "Rail/Station/Ports.h"               // IWYU pragma: export
+#include "Rail/Station/Ports/Data.h"          // IWYU pragma: export
 #include "Rail/Station/Ports/Modify.h"        // IWYU pragma: export
 #include "Rail/Station/Ports/Read.h"          // IWYU pragma: export
 #include "Rail/Station/Ports/Write.h"         // IWYU pragma: export

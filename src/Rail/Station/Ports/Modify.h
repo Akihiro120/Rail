@@ -1,11 +1,14 @@
 #pragma once
 #include "PortBase.h"
+#include "Rail/Details/ParallelGuard.h"
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/Event.h"
 #include "Rail/Event/EventBatch.h"
 #include "Rail/Event/EventRef.h"
 #include "Rail/Station/Station.h"
+#include "Rail/Threading/ParallelFor.h"
 #include <algorithm>
+#include <exception>
 #include <ranges>
 
 namespace Rail
@@ -41,6 +44,81 @@ namespace Rail
                                                   return EventRef<T>(e);
                                               }
                                           );
+        }
+
+        template <typename Func>
+        struct DispatcherParallelState
+        {
+            Func& fn;
+            std::span<EventSlot<T>> slots;
+            std::size_t chunkSize;
+            std::mutex ExeceptionMutex;
+            std::exception_ptr Exceptions;
+        };
+
+        template <typename Func>
+        static void ParallelPerEvent(void* context, std::size_t chunkIndex)
+        {
+            if (context == nullptr)
+            {
+                return;
+            }
+
+            DispatcherParallelState<Func>* state = static_cast<DispatcherParallelState<Func>*>(context);
+
+            try
+            {
+                std::size_t start = chunkIndex * state->chunkSize;
+                std::size_t end = std::min(start + state->chunkSize, state->slots.size());
+
+                Detail::ParallelGuard guard;
+                for (std::size_t i = start; i < end; i++)
+                {
+                    EventSlot<T>& slot = state->slots[i];
+                    if (!slot.Handled)
+                    {
+                        (state->fn)(EventRef<T>(slot));
+                    }
+                }
+            }
+            catch (...)
+            {
+                std::lock_guard<std::mutex> lock(state->ExeceptionMutex);
+                if (!state->Exceptions)
+                {
+                    state->Exceptions = std::current_exception();
+                }
+
+                return;
+            }
+        }
+
+        // parallel
+        template <typename Func>
+        void ParallelDispatch(const TickContext& tick, std::size_t reqSize, Func&& func)
+        {
+            auto [numChunks, chunkSize] = CalculateChunkCount(m_Batch->GetCurrentSlots().size(), reqSize);
+            auto state = DispatcherParallelState<Func>{
+                .fn = func,
+                .slots = m_Batch->GetCurrentSlots(),
+                .chunkSize = chunkSize,
+            };
+
+            ParallelFor(
+                tick,
+                m_Batch->GetCurrentSlots().size(),
+                numChunks,
+                Job{
+                    .JobFunction = ParallelPerEvent<Func>,
+                    .Context = &state,
+                    .Index = 0,
+                }
+            );
+
+            if (state.Exceptions != nullptr)
+            {
+                std::rethrow_exception(state.Exceptions);
+            }
         }
 
         bool Any() const
