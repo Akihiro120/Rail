@@ -97,8 +97,8 @@ build.
 
 ## Performance
 
-Measured on an Apple M4 in a Release build, on 1 thread and on 5. [BENCHMARKS.md](BENCHMARKS.md) has the full results
-and how to reproduce them.
+Measured on an Apple M4 in a Release build, on 1 thread and on 5. [BENCHMARKS.md](BENCHMARKS.md) also has the raw
+output and how to reproduce it.
 
 | | 1 thread | 5 threads | |
 | --- | ---: | ---: | ---: |
@@ -112,6 +112,136 @@ and how to reproduce them.
 
 Stations that depend on each other have to run in order, so they don't get faster with more threads. A network made
 only of very light stations is fastest on one thread (`SetNumberOfWorkers(1)`).
+
+The full results follow. Times are per tick, the median of 5 runs. Rows marked *noisy* varied by more than about 20%
+between runs.
+
+### Moving events
+
+Stations that depend on each other run one after the other, so this is the cost of Rail itself.
+
+| Scenario | Events per tick | 1 thread | 5 threads | Per event |
+| :--- | ---: | ---: | ---: | ---: |
+| 1 producer → 1 consumer | 1 | 35 ns *(noisy)* | 86 ns | – |
+| 1 producer → 1 consumer | 100 | 523 ns | 527 ns | 5.3 ns |
+| 1 producer → 1 consumer | 10,000 | 33.8 µs | 32.7 µs | 3.3 ns |
+| 1 producer → 1 consumer | 1,000,000 | 3.65 ms | 3.73 ms | 3.7 ns |
+| source → 8 relays → sink | 9,000 | 27.3 µs | 28.9 µs | 3.2 ns |
+| deferred to the next tick (`RAIL_WRITE_DEFER`) | 1,000 | 3.79 µs | 4.42 µs *(noisy)* | 3.8 ns |
+| 1 KiB move-only payloads | 1,000 | 60.8 µs | 59.1 µs | 59 ns |
+
+The cost per event stays between 3 and 4 ns from 10,000 events to a million, so Rail doesn't slow down as the event
+count grows. Payloads cost more because each event owns a heap buffer: that's the allocator, not Rail.
+
+### Running stations in parallel
+
+Stations that share no event types, or only read the same ones, run at the same time.
+
+| Scenario | 1 thread | 5 threads | Speedup |
+| :--- | ---: | ---: | ---: |
+| 8 independent stations doing CPU work | 128.5 µs | 43.6 µs | 2.95x |
+| 64 independent stations, about 20 µs each | 1.10 ms | 260 µs | 4.25x |
+| 16 independent pipelines of 4 stations, 10,000 heavy events each | 10.20 ms | 3.87 ms | 2.64x |
+| 1 producer → 64 observers, 10,000 events | 501 µs | 198 µs | 2.52x *(noisy)* |
+
+`example/Parallel` puts real work in every station and compares the result with the best the thread count allows
+(8 equal stations on 5 threads take 2 rounds, so at best 4.0x):
+
+| Layout | Parallelism | Best possible | Correct |
+| :--- | ---: | ---: | :---: |
+| 8 independent pipelines | 3.83x | 4.0x | yes |
+| 1 source → 8 observers | 3.81x | 4.0x | yes |
+| chain of 8 dependent workers | 1.00x | 1.0x | yes, stayed in order |
+
+The chain staying at 1.00x is the point: those workers depend on each other, and Rail never overlaps them.
+
+### A game frame
+
+`example/Stress` builds a network shaped like a game's frame. Input and rendering stay on the main thread;
+everything between runs on the pool, and each system splits its own work with `Data::Parallel`.
+
+```
+Input (main thread) -> Physics     500,000 bodies
+                       Particles   2,000,000 particles
+                       8 x AI      25,000 heavy agents each
+                       Audio       one heavy station, no parallel loop
+                    -> Renderer (main thread), reading the systems' reports
+```
+
+| Threads | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Time per frame | 8.02 ms | 4.07 ms | 2.98 ms | 2.44 ms | 2.10 ms | 1.94 ms | 2.16 ms | 2.06 ms |
+| Speedup | 1.00x | 1.97x | 2.69x | 3.29x | 3.82x | 4.13x | 3.71x | 3.89x |
+
+On one thread this frame runs at about 125 fps. On 5 threads it runs at about 500 fps, leaving most of a 60 fps
+frame free for rendering.
+
+### Parallel loops
+
+One station loops over its own elements with `Data::Parallel`, or over its events with `ParallelObserve` and
+`ParallelDispatch`. The plain loop is a `std::vector` updated in a `for` loop, for comparison. Light elements cost
+about 1.2 ns each, heavy ones about 28 ns.
+
+| Scenario | Elements | 1 thread | 5 threads | Speedup |
+| :--- | ---: | ---: | ---: | ---: |
+| plain `for` loop, light | 100,000 | 115.8 µs | 117.8 µs | 0.98x |
+| `Data::Parallel`, light | 100,000 | 120.4 µs | 40.9 µs | 2.95x |
+| `Data::Parallel`, light, chunk size 4,096 | 100,000 | 125.7 µs | 38.0 µs | 3.31x |
+| plain `for` loop, heavy | 20,000 | 566.2 µs | 541.3 µs | 1.05x |
+| `Data::Parallel`, heavy | 20,000 | 581.5 µs | 175.3 µs | 3.32x |
+| `ParallelObserve`, heavy | 20,000 events | 645.9 µs | 275.8 µs | 2.34x |
+| `ParallelDispatch`, heavy | 20,000 events | 661.2 µs | 299.6 µs | 2.21x |
+| `Data::Parallel`, small | 64 | 103 ns | 163 ns *(noisy)* | – |
+
+And at stress-test sizes:
+
+| Scenario | Elements | 1 thread | 5 threads | Speedup |
+| :--- | ---: | ---: | ---: | ---: |
+| plain `for` loop, heavy | 1,000,000 | 28.64 ms | 30.68 ms | 0.93x |
+| `Data::Parallel`, heavy | 1,000,000 | 31.79 ms | 8.77 ms | 3.62x |
+| `ParallelObserve`, heavy | 200,000 events | 7.43 ms | 2.78 ms | 2.68x |
+| `ParallelDispatch`, heavy | 200,000 events | 7.62 ms | 3.00 ms | 2.54x |
+| plain `for` loop, light | 4,000,000 | 816 µs | 842 µs | 0.97x |
+| `Data::Parallel`, light | 4,000,000 | 782 µs | 441 µs | 1.77x |
+
+- On one thread a parallel loop costs about the same as a plain `for` loop, so writing a loop with `Data::Parallel`
+  is free even when nothing runs in parallel.
+- A loop that fits in one chunk runs straight on the calling thread, so small loops never pay for the thread pool.
+- Bigger chunks help cheap elements: 4,096 per chunk gave 3.31x, against 2.95x with the default.
+- 4,000,000 light elements is 32 MB touched in under a millisecond. That's limited by memory bandwidth, not by the
+  CPU, so more threads can only help so much.
+- `ParallelObserve` and `ParallelDispatch` scale less than `Data::Parallel` because their producer emits all the
+  events on one thread first.
+
+### Thread scaling
+
+The stress test reruns three scenarios at every thread count:
+
+| Threads | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| game frame: 13 systems | 1.00x | 1.97x | 2.69x | 3.29x | 3.82x | 4.13x | 3.71x | 3.89x |
+| pipelines: 16 × 4 stations | 1.00x | 1.63x | 2.07x | 2.59x | 3.00x | 2.83x | 3.10x | 3.17x |
+| heavy: 64 independent stations | 1.00x | 2.04x | 3.04x | 4.02x | 4.70x | 5.66x | 6.58x | 5.99x |
+
+Up to 4 threads Rail scales almost perfectly: 64 heavy stations reach 4.02x on 4 threads. Past that, the M4 only has
+4 performance cores; the other 6 are efficiency cores that run this work at roughly half the speed, so each extra
+thread adds less. That's why Rail's default is half the hardware threads.
+
+### When threads don't help
+
+Handing stations to the thread pool costs a few microseconds. A network made only of very light stations is faster on
+one thread:
+
+| Scenario | 1 thread | 5 threads |
+| :--- | ---: | ---: |
+| 1 producer → 16 observers, 1,000 events | 10.2 µs | 13.8 µs *(noisy)* |
+| 64 empty stations sharing nothing | 0.45 µs | 8.74 µs |
+| 256 empty stations sharing nothing | 1.72 µs | 12.79 µs |
+| 64 empty stations that each depend on the one before | 2.00 µs | 4.06 µs *(noisy)* |
+
+An empty station costs about 7 ns per tick on one thread. For a network made only of light stations,
+`network.SetNumberOfWorkers(1)` runs everything on the calling thread. Even the slowest case here is under 0.1% of a
+60 fps frame.
 
 ## Ports
 
