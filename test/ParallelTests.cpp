@@ -18,6 +18,7 @@
 #include <condition_variable>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -303,7 +304,9 @@ namespace
             return true;
         }
 
-        Rail::Network network;
+        // only one network can exist at a time, so tests that build their own call m_Fixture.reset() first
+        std::optional<Rail::Network> m_Fixture{std::in_place};
+        Rail::Network& network = *m_Fixture;
     };
 
     using ParallelCorrectness = ParallelTest;
@@ -462,6 +465,8 @@ TEST_F(ParallelCorrectness, ExitFromIndependentStationStopsNetwork)
 
 TEST_F(ParallelCorrectness, RepeatedRunsAreDeterministic)
 {
+    m_Fixture.reset();
+
     // a parallel scheduler must not let thread timing change the results
     auto run = []
     {

@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -203,7 +204,9 @@ namespace
         }
 
         LogCapture logs;
-        Rail::Network network;
+        // only one network can exist at a time, so tests that build their own call m_Fixture.reset() first
+        std::optional<Rail::Network> m_Fixture{std::in_place};
+        Rail::Network& network = *m_Fixture;
     };
 }
 
@@ -369,6 +372,8 @@ INSTANTIATE_TEST_SUITE_P(Threads, DataParallel, ::testing::Values(1, 2, 0),
 
 TEST_P(DataParallel, VisitsEveryElementExactlyOnce)
 {
+    m_Fixture.reset();
+
     for (int count : {1, 2, 63, 64, 65, 127, 1000, 10'007})
     {
         Visits visits(count);
@@ -385,6 +390,8 @@ TEST_P(DataParallel, VisitsEveryElementExactlyOnce)
 
 TEST_P(DataParallel, AnyChunkSizeVisitsEveryElementExactlyOnce)
 {
+    m_Fixture.reset();
+
     constexpr int Count = 1'000;
     for (std::size_t chunkSize : {std::size_t{1}, std::size_t{7}, std::size_t{64}, std::size_t{999}, std::size_t{5'000}})
     {

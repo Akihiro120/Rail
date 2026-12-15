@@ -371,3 +371,20 @@ TEST_F(NetworkTest, NetworkKeepsRunningWithoutExitEvent)
     }
     EXPECT_TRUE(network.IsRunning());
 }
+
+TEST(NetworkLifetime, OnlyOneNetworkCanExistAtATime)
+{
+    Rail::Network network;
+
+    // a second network while the first still exists stops the program
+    EXPECT_EXIT({ Rail::Network second; }, ::testing::ExitedWithCode(EXIT_FAILURE), "");
+}
+
+TEST(NetworkLifetime, ANewNetworkCanBeCreatedAfterTheLastIsDestroyed)
+{
+    {
+        Rail::Network first;
+    }
+    Rail::Network second;
+    EXPECT_TRUE(second.IsRunning());
+}

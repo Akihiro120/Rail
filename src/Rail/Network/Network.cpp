@@ -8,6 +8,13 @@ namespace Rail
 {
     Network::Network()
     {
+        // only one network can exist at a time, checked in every build
+        if (s_Exists.exchange(true))
+        {
+            RAIL_FATAL("Only one Rail::Network can exist at a time; destroy the existing one before creating another");
+            std::exit(EXIT_FAILURE);
+        }
+
         // create the batch on construction
         m_EventStore.GetOrCreateBatch<NetworkEvents::Exit>();
     }
@@ -29,6 +36,8 @@ namespace Rail
 
         m_Stations.clear();
         RAIL_INFO("Network shutdown");
+
+        s_Exists.store(false);
     }
 
     void Network::Tick(double dt)
@@ -44,16 +53,36 @@ namespace Rail
 
             m_ThreadPool.CreateThreads();
             m_StagesDirty = false;
+
+            std::vector<std::size_t> ordinaryRoots;
+            for (std::size_t root : m_Roots)
+            {
+                if (!m_Stations[root]->m_MainThreaded)
+                {
+                    ordinaryRoots.push_back(root);
+                }
+            }
+
+            std::size_t threads = m_ThreadPool.GetNumWorkers() + 1;
+            std::size_t groupCount = std::min(ordinaryRoots.size(), threads * 2);
+            m_RootGroups.assign(groupCount, {});
+            for (std::size_t i = 0; i < ordinaryRoots.size(); i++)
+            {
+                m_RootGroups[i % groupCount].push_back(ordinaryRoots[i]);
+            }
         }
 
         // reset waiting list
-        for (int i = 0; i < m_Stations.size(); i++)
+        for (std::size_t i = 0; i < m_Stations.size(); i++)
         {
-            m_Waiting[i].store(m_DependencyCount[i]);
+            if (m_DependencyCount[i] > 1)
+            {
+                m_Waiting[i].store(m_DependencyCount[i], std::memory_order_relaxed);
+            }
         }
         m_StationsLeft.store(m_Stations.size());
 
-        m_Jobs.clear();
+        bool keepRoot = false;
         for (std::size_t root : m_Roots)
         {
             if (m_Stations[root]->m_MainThreaded)
@@ -61,20 +90,28 @@ namespace Rail
                 std::lock_guard<std::mutex> lock(m_MainReadyMutex);
                 m_MainReady.push_back(root);
             }
-            else
-            {
-                m_Jobs.push_back(
-                    Job{
-                        .JobFunction = RunGraphStation,
-                        .Counter = &m_JobsRunning,
-                        .Context = this,
-                        .Index = root,
-                    }
-                );
-            }
+        }
+
+        // hand out every group but the first, then run the first on this thread
+        m_Jobs.clear();
+        for (std::size_t group = 1; group < m_RootGroups.size(); group++)
+        {
+            m_Jobs.push_back(
+                Job{
+                    .JobFunction = RunRootGroup,
+                    .Counter = &m_JobsRunning,
+                    .Context = this,
+                    .Index = group,
+                }
+            );
         }
         m_JobsRunning.fetch_add(m_Jobs.size());
         m_ThreadPool.SubmitJobs(m_Jobs);
+
+        if (!m_RootGroups.empty())
+        {
+            RunRootGroup(this, 0);
+        }
 
         while (m_StationsLeft != 0 || m_JobsRunning != 0)
         {
@@ -307,19 +344,32 @@ namespace Rail
         m_DependencyCount.assign(m_Stations.size(), 0);
         m_Roots.clear();
 
+        std::vector<std::vector<bool>> ancestors(m_Stations.size(), std::vector<bool>(m_Stations.size(), false));
+
         for (std::size_t i = 0; i < m_Stations.size(); i++)
         {
             for (std::size_t j = 0; j < i; j++)
             {
                 // auto& si = m_Stations[i];
                 // auto& sj = m_Stations[j];
-                if (Conflicts(access[i], access[j]))
+                if (!Conflicts(access[i], access[j]) || ancestors[i][j])
                 {
-                    // i depends on j
-                    m_Dependents[j].push_back(i);
+                    continue;
+                }
 
-                    // i has one more dependency to wait on
-                    m_DependencyCount[i] += 1;
+                // i depends on j
+                m_Dependents[j].push_back(i);
+
+                // i has one more dependency to wait on
+                m_DependencyCount[i] += 1;
+
+                ancestors[i][j] = true;
+                for (std::size_t k = 0; k < j; k++)
+                {
+                    if (ancestors[j][k])
+                    {
+                        ancestors[i][k] = true;
+                    }
                 }
             }
         }

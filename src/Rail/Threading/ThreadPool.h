@@ -26,6 +26,11 @@ namespace Rail
 
         bool TryRunSingleJob();
 
+        std::size_t GetNumWorkers() const
+        {
+            return m_NumWorkers;
+        }
+
     private:
         bool TryPop(Job& job);
 

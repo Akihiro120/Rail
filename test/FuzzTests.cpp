@@ -1,0 +1,774 @@
+// Randomized tests: build random networks, run them through Rail on several thread counts, and compare every
+// station's result with a small reference model that runs the same network one station at a time, in the order the
+// stations were added. The model is written from the rules in the README, not from Rail's code, so any difference is
+// either a bug in Rail or a rule the README gets wrong.
+//
+// Each network mixes everything a station can do: reading, modifying, handling, writing and deferring events, parallel
+// loops over events and over RAIL_DATA, main-threaded stations, stations that throw and get deactivated, stations
+// toggled between ticks and stations added while the network is running.
+//
+// Environment variables, for longer runs than the default:
+//   RAIL_FUZZ_ITERATIONS  random networks to try (default 200)
+//   RAIL_FUZZ_SEED        first seed (default 1); a failure prints the seed that reproduces it
+//   RAIL_SOAK_TICKS       ticks for the long-running test (default 3,000)
+
+#include "Rail.h"
+#include <gtest/gtest.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <format>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace
+{
+    constexpr std::size_t Types = 4;
+
+    template <std::size_t N> struct FuzzEvent : public Rail::Event
+    {
+        std::uint64_t Value = 0;
+    };
+
+    // splitmix64: every bit of the input affects every bit of the output, so any difference shows
+    std::uint64_t Mix(std::uint64_t x)
+    {
+        x += 0x9E3779B97F4A7C15ULL;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+        return x ^ (x >> 31);
+    }
+
+    std::uint64_t EmitValue(std::uint64_t sum, std::uint64_t tick, std::uint64_t id, std::size_t type, int index,
+                            bool deferred)
+    {
+        return Mix(sum ^ (tick * 1'315'423'911ULL) ^ (id << 20) ^ (type << 40) ^ static_cast<std::uint64_t>(index) ^
+                   (deferred ? 0xD00DULL << 48 : 0));
+    }
+
+    std::uint64_t AttachValue(std::uint64_t id, std::size_t type, int index)
+    {
+        return Mix(id * 77 + type * 1'000 + static_cast<std::uint64_t>(index));
+    }
+
+    std::uint64_t DataStart(std::uint64_t id, int index)
+    {
+        return Mix(id * 1'000 + static_cast<std::uint64_t>(index));
+    }
+
+    enum class Mode : std::uint8_t
+    {
+        None,
+        Read,
+        Modify,
+        Write,
+        Defer,
+    };
+
+    enum class Fail : std::uint8_t
+    {
+        Never,
+        AtStart, // throws before doing anything
+        AtEnd,   // throws after changing events and data, but before its emits and handles are committed
+    };
+
+    // everything a random station does
+    struct StationPlan
+    {
+        std::array<Mode, Types> Modes{};
+        bool MainThreaded = false;
+        bool ParallelLoops = false; // ParallelObserve and ParallelDispatch instead of Observe and Dispatch
+        int Emits = 0;              // per written type, per tick
+        int AttachEmits = 0;        // per written type, in OnAttach
+        int DataSize = 0;           // elements in its RAIL_DATA, updated with Parallel every tick
+        Fail FailMode = Fail::Never;
+        int FailPeriod = 0;
+        std::uint64_t Id = 0;
+
+        bool FailsOn(std::uint64_t tick) const
+        {
+            return FailMode != Fail::Never && (tick + Id) % static_cast<std::uint64_t>(FailPeriod) == 0;
+        }
+
+        std::string Describe() const
+        {
+            static constexpr const char* names[] = {"-", "read", "modify", "write", "defer"};
+            std::string text = std::format("station {}:", Id);
+            for (std::size_t t = 0; t < Types; t++)
+            {
+                text += std::format(" E{}={}", t, names[static_cast<int>(Modes[t])]);
+            }
+            text += std::format(" main={} parallel={} emits={} attach={} data={} fail={}/{}", MainThreaded,
+                                ParallelLoops, Emits, AttachEmits, DataSize, static_cast<int>(FailMode), FailPeriod);
+            return text;
+        }
+    };
+
+    // what one station ended with; compared between Rail and the model
+    struct Outcome
+    {
+        std::uint64_t Sum = 0;     // everything it saw, folded tick by tick
+        std::uint64_t DataSum = 0; // its RAIL_DATA at the end
+        bool Active = true;
+
+        bool operator==(const Outcome&) const = default;
+    };
+
+    // something the test does between two ticks
+    struct Action
+    {
+        enum class Kind
+        {
+            Toggle,
+            Add,
+        };
+
+        int Tick = 0; // happens before this tick
+        Kind What = Kind::Toggle;
+        std::size_t Station = 0;
+        StationPlan Plan;
+    };
+
+    struct Script
+    {
+        std::uint64_t Seed = 0;
+        int Ticks = 0;
+        std::vector<StationPlan> Initial;
+        std::vector<Action> Actions;
+        std::size_t StationCount = 0; // initial and added
+
+        std::string Describe() const
+        {
+            std::string text = std::format("seed {}, {} ticks, {} actions\n", Seed, Ticks, Actions.size());
+            for (const StationPlan& plan : Initial)
+            {
+                text += "  " + plan.Describe() + "\n";
+            }
+            for (const Action& action : Actions)
+            {
+                if (action.What == Action::Kind::Add)
+                {
+                    text += std::format("  before tick {} add {}\n", action.Tick, action.Plan.Describe());
+                }
+                else
+                {
+                    text += std::format("  before tick {} toggle station {}\n", action.Tick, action.Station);
+                }
+            }
+            return text;
+        }
+    };
+
+    // ---- generating ----
+
+    StationPlan RandomPlan(std::mt19937_64& rng, std::uint64_t id)
+    {
+        auto chance = [&rng](int percent) { return static_cast<int>(rng() % 100) < percent; };
+
+        StationPlan plan;
+        plan.Id = id;
+        for (Mode& mode : plan.Modes)
+        {
+            int roll = static_cast<int>(rng() % 100);
+            mode = roll < 45 ? Mode::None
+                 : roll < 62 ? Mode::Read
+                 : roll < 78 ? Mode::Modify
+                 : roll < 92 ? Mode::Write
+                             : Mode::Defer;
+        }
+        plan.MainThreaded = chance(15);
+        plan.ParallelLoops = chance(50);
+        plan.Emits = static_cast<int>(rng() % 9);
+        plan.AttachEmits = chance(30) ? static_cast<int>(rng() % 4) : 0;
+        plan.DataSize = chance(30) ? static_cast<int>(rng() % 300) : 0;
+        if (chance(12))
+        {
+            plan.FailMode = chance(50) ? Fail::AtStart : Fail::AtEnd;
+            plan.FailPeriod = 3 + static_cast<int>(rng() % 15);
+        }
+        return plan;
+    }
+
+    Script Generate(std::uint64_t seed, int ticks)
+    {
+        std::mt19937_64 rng(seed);
+        Script script;
+        script.Seed = seed;
+        script.Ticks = ticks;
+
+        std::size_t initial = 1 + rng() % 24;
+        for (std::size_t i = 0; i < initial; i++)
+        {
+            script.Initial.push_back(RandomPlan(rng, script.StationCount++));
+        }
+
+        for (int tick = 1; tick < ticks; tick++)
+        {
+            if (rng() % 100 < 15)
+            {
+                script.Actions.push_back(
+                    Action{.Tick = tick, .What = Action::Kind::Toggle, .Station = rng() % script.StationCount}
+                );
+            }
+            if (rng() % 100 < 5 && script.StationCount < 40)
+            {
+                script.Actions.push_back(Action{
+                    .Tick = tick,
+                    .What = Action::Kind::Add,
+                    .Plan = RandomPlan(rng, script.StationCount++),
+                });
+            }
+        }
+        return script;
+    }
+
+    // ---- the reference model ----
+
+    class Model
+    {
+    public:
+        void Add(const StationPlan& plan)
+        {
+            Entry entry{.Plan = plan};
+            for (int i = 0; i < plan.DataSize; i++)
+            {
+                entry.Data.push_back(DataStart(plan.Id, i));
+            }
+
+            // events emitted in OnAttach are committed straight away, so they are seen on the next tick
+            for (std::size_t t = 0; t < Types; t++)
+            {
+                if (plan.Modes[t] == Mode::Write)
+                {
+                    for (int i = 0; i < plan.AttachEmits; i++)
+                    {
+                        m_Current[t].push_back(Slot{.Value = AttachValue(plan.Id, t, i)});
+                    }
+                }
+            }
+            m_Stations.push_back(std::move(entry));
+        }
+
+        void Toggle(std::size_t station)
+        {
+            m_Stations[station].Out.Active = !m_Stations[station].Out.Active;
+        }
+
+        void Tick(std::uint64_t tick)
+        {
+            // stations run one at a time, in the order they were added
+            for (Entry& station : m_Stations)
+            {
+                if (station.Out.Active)
+                {
+                    Run(station, tick);
+                }
+            }
+
+            // events last one tick; deferred events arrive for the next
+            for (std::size_t t = 0; t < Types; t++)
+            {
+                m_Current[t] = std::move(m_Next[t]);
+                m_Next[t].clear();
+            }
+        }
+
+        std::vector<Outcome> Outcomes() const
+        {
+            std::vector<Outcome> outcomes;
+            for (const Entry& station : m_Stations)
+            {
+                Outcome out = station.Out;
+                for (std::uint64_t value : station.Data)
+                {
+                    out.DataSum += value;
+                }
+                outcomes.push_back(out);
+            }
+            return outcomes;
+        }
+
+    private:
+        struct Slot
+        {
+            std::uint64_t Value = 0;
+            bool Handled = false;
+        };
+
+        struct Entry
+        {
+            StationPlan Plan;
+            Outcome Out;
+            std::vector<std::uint64_t> Data;
+        };
+
+        void Run(Entry& station, std::uint64_t tick)
+        {
+            const StationPlan& plan = station.Plan;
+            bool failing = plan.FailsOn(tick);
+            if (failing && plan.FailMode == Fail::AtStart)
+            {
+                station.Out.Active = false;
+                return;
+            }
+
+            std::uint64_t sum = 0;
+            std::vector<std::pair<std::size_t, std::size_t>> handles;
+            for (std::size_t t = 0; t < Types; t++)
+            {
+                for (std::size_t i = 0; i < m_Current[t].size(); i++)
+                {
+                    Slot& slot = m_Current[t][i];
+                    if (slot.Handled)
+                    {
+                        continue;
+                    }
+                    if (plan.Modes[t] == Mode::Read)
+                    {
+                        sum += Mix(slot.Value);
+                    }
+                    else if (plan.Modes[t] == Mode::Modify)
+                    {
+                        sum += Mix(slot.Value);
+                        slot.Value = Mix(slot.Value ^ plan.Id);
+                        if (slot.Value % 4 == 0)
+                        {
+                            handles.emplace_back(t, i);
+                        }
+                    }
+                }
+            }
+
+            for (std::uint64_t& value : station.Data)
+            {
+                value = Mix(value + sum);
+            }
+            station.Out.Sum = Mix(station.Out.Sum ^ sum);
+
+            // a station that throws keeps its changes to events and data, but loses its emits and handles
+            if (failing && plan.FailMode == Fail::AtEnd)
+            {
+                station.Out.Active = false;
+                return;
+            }
+
+            for (auto [t, i] : handles)
+            {
+                m_Current[t][i].Handled = true;
+            }
+            for (std::size_t t = 0; t < Types; t++)
+            {
+                for (int i = 0; i < plan.Emits; i++)
+                {
+                    if (plan.Modes[t] == Mode::Write)
+                    {
+                        m_Current[t].push_back(Slot{.Value = EmitValue(sum, tick, plan.Id, t, i, false)});
+                    }
+                    else if (plan.Modes[t] == Mode::Defer)
+                    {
+                        m_Next[t].push_back(Slot{.Value = EmitValue(sum, tick, plan.Id, t, i, true)});
+                    }
+                }
+            }
+        }
+
+        std::array<std::vector<Slot>, Types> m_Current;
+        std::array<std::vector<Slot>, Types> m_Next;
+        std::vector<Entry> m_Stations;
+    };
+
+    std::vector<Outcome> RunModel(const Script& script)
+    {
+        Model model;
+        for (const StationPlan& plan : script.Initial)
+        {
+            model.Add(plan);
+        }
+
+        std::size_t next = 0;
+        for (int tick = 0; tick < script.Ticks; tick++)
+        {
+            for (; next < script.Actions.size() && script.Actions[next].Tick == tick; next++)
+            {
+                const Action& action = script.Actions[next];
+                if (action.What == Action::Kind::Add)
+                {
+                    model.Add(action.Plan);
+                }
+                else
+                {
+                    model.Toggle(action.Station);
+                }
+            }
+            model.Tick(static_cast<std::uint64_t>(tick));
+        }
+        return model.Outcomes();
+    }
+
+    // ---- the same network in Rail ----
+
+    template <typename T> struct TypePorts
+    {
+        std::optional<Rail::Read<T>> Read;
+        std::optional<Rail::Modify<T>> Modify;
+        std::optional<Rail::Write<T>> Write;
+        std::optional<Rail::WriteDefer<T>> Defer;
+    };
+
+    template <std::size_t... Ns> auto MakePorts(std::index_sequence<Ns...>)
+    {
+        return std::tuple<TypePorts<FuzzEvent<Ns>>...>{};
+    }
+
+    using AllPorts = decltype(MakePorts(std::make_index_sequence<Types>{}));
+
+    class FuzzStation : public Rail::Station
+    {
+    public:
+        FuzzStation(const StationPlan& plan, Outcome* out, std::vector<Rail::Station*>* registry)
+            : m_Plan(plan), m_Out(out)
+        {
+            registry->push_back(this);
+            CreatePorts(std::make_index_sequence<Types>{});
+
+            m_Data.Reserve(plan.DataSize);
+            for (int i = 0; i < plan.DataSize; i++)
+            {
+                m_Data.Add(DataStart(plan.Id, i));
+            }
+        }
+
+        void OnAttach() override
+        {
+            AttachEmits(std::make_index_sequence<Types>{});
+        }
+
+        void OnTick(Rail::TickContext tick) override
+        {
+            bool failing = m_Plan.FailsOn(tick.Tick);
+            if (failing && m_Plan.FailMode == Fail::AtStart)
+            {
+                throw std::runtime_error("fuzz station failed at the start of its tick");
+            }
+
+            std::uint64_t sum = Consume(tick, std::make_index_sequence<Types>{});
+
+            m_Data.Parallel(tick, 8, [sum](std::uint64_t& value) { value = Mix(value + sum); });
+            m_Out->Sum = Mix(m_Out->Sum ^ sum);
+
+            EmitAll(tick.Tick, sum, std::make_index_sequence<Types>{});
+
+            if (failing && m_Plan.FailMode == Fail::AtEnd)
+            {
+                throw std::runtime_error("fuzz station failed at the end of its tick");
+            }
+        }
+
+        void OnDetach() override
+        {
+            for (std::uint64_t value : m_Data)
+            {
+                m_Out->DataSum += value;
+            }
+        }
+
+    private:
+        template <std::size_t... Ns> void CreatePorts(std::index_sequence<Ns...>)
+        {
+            (CreatePortsFor<Ns>(), ...);
+        }
+
+        template <std::size_t N> void CreatePortsFor()
+        {
+            auto& ports = std::get<N>(m_Ports);
+            switch (m_Plan.Modes[N])
+            {
+            case Mode::Read:
+                ports.Read.emplace(this);
+                break;
+            case Mode::Modify:
+                ports.Modify.emplace(this);
+                break;
+            case Mode::Write:
+                ports.Write.emplace(this);
+                break;
+            case Mode::Defer:
+                ports.Defer.emplace(this);
+                break;
+            case Mode::None:
+                break;
+            }
+        }
+
+        template <std::size_t... Ns> void AttachEmits(std::index_sequence<Ns...>)
+        {
+            (AttachEmitsFor<Ns>(), ...);
+        }
+
+        template <std::size_t N> void AttachEmitsFor()
+        {
+            auto& ports = std::get<N>(m_Ports);
+            if (ports.Write)
+            {
+                for (int i = 0; i < m_Plan.AttachEmits; i++)
+                {
+                    ports.Write->Emit(FuzzEvent<N>{.Value = AttachValue(m_Plan.Id, N, i)});
+                }
+            }
+        }
+
+        template <std::size_t... Ns> std::uint64_t Consume(const Rail::TickContext& tick, std::index_sequence<Ns...>)
+        {
+            return (ConsumeFor<Ns>(tick) + ...);
+        }
+
+        template <std::size_t N> std::uint64_t ConsumeFor(const Rail::TickContext& tick)
+        {
+            auto& ports = std::get<N>(m_Ports);
+            std::uint64_t id = m_Plan.Id;
+
+            if (ports.Read)
+            {
+                if (m_Plan.ParallelLoops)
+                {
+                    std::atomic<std::uint64_t> sum{0};
+                    ports.Read->ParallelObserve(
+                        tick, 2, [&sum](const FuzzEvent<N>& event) { sum.fetch_add(Mix(event.Value), std::memory_order_relaxed); }
+                    );
+                    return sum.load();
+                }
+
+                std::uint64_t sum = 0;
+                for (const FuzzEvent<N>& event : ports.Read->Observe())
+                {
+                    sum += Mix(event.Value);
+                }
+                return sum;
+            }
+
+            if (ports.Modify)
+            {
+                auto change = [id](Rail::EventRef<FuzzEvent<N>> event) -> std::uint64_t
+                {
+                    std::uint64_t seen = Mix(event->Value);
+                    event.Mutable().Value = Mix(event->Value ^ id);
+                    if (event->Value % 4 == 0)
+                    {
+                        event.Handle();
+                    }
+                    return seen;
+                };
+
+                if (m_Plan.ParallelLoops)
+                {
+                    std::atomic<std::uint64_t> sum{0};
+                    ports.Modify->ParallelDispatch(
+                        tick, 2, [&sum, &change](Rail::EventRef<FuzzEvent<N>> event)
+                        { sum.fetch_add(change(event), std::memory_order_relaxed); }
+                    );
+                    return sum.load();
+                }
+
+                std::uint64_t sum = 0;
+                for (auto event : ports.Modify->Dispatch())
+                {
+                    sum += change(event);
+                }
+                return sum;
+            }
+
+            return 0;
+        }
+
+        template <std::size_t... Ns> void EmitAll(std::uint64_t tick, std::uint64_t sum, std::index_sequence<Ns...>)
+        {
+            (EmitFor<Ns>(tick, sum), ...);
+        }
+
+        template <std::size_t N> void EmitFor(std::uint64_t tick, std::uint64_t sum)
+        {
+            auto& ports = std::get<N>(m_Ports);
+            for (int i = 0; i < m_Plan.Emits; i++)
+            {
+                if (ports.Write)
+                {
+                    ports.Write->Emit(FuzzEvent<N>{.Value = EmitValue(sum, tick, m_Plan.Id, N, i, false)});
+                }
+                else if (ports.Defer)
+                {
+                    ports.Defer->Emit(FuzzEvent<N>{.Value = EmitValue(sum, tick, m_Plan.Id, N, i, true)});
+                }
+            }
+        }
+
+        StationPlan m_Plan;
+        Outcome* m_Out;
+        AllPorts m_Ports;
+        RAIL_DATA(m_Data, std::uint64_t);
+    };
+
+    class MainThreadedFuzzStation : public FuzzStation
+    {
+    public:
+        RAIL_MAIN_THREADED();
+        using FuzzStation::FuzzStation;
+    };
+
+    void AddToNetwork(Rail::Network& network, const StationPlan& plan, std::deque<Outcome>& outcomes,
+                      std::vector<Rail::Station*>& registry)
+    {
+        Outcome* out = &outcomes.emplace_back();
+        if (plan.MainThreaded)
+        {
+            network.AddStation<MainThreadedFuzzStation>(plan, out, &registry);
+        }
+        else
+        {
+            network.AddStation<FuzzStation>(plan, out, &registry);
+        }
+    }
+
+    std::vector<Outcome> RunRail(const Script& script, std::size_t threads)
+    {
+        std::deque<Outcome> outcomes;
+        std::vector<Rail::Station*> registry;
+        std::vector<bool> active;
+        {
+            Rail::Network network;
+            network.SetNumberOfWorkers(threads);
+            for (const StationPlan& plan : script.Initial)
+            {
+                AddToNetwork(network, plan, outcomes, registry);
+            }
+
+            std::size_t next = 0;
+            for (int tick = 0; tick < script.Ticks; tick++)
+            {
+                for (; next < script.Actions.size() && script.Actions[next].Tick == tick; next++)
+                {
+                    const Action& action = script.Actions[next];
+                    if (action.What == Action::Kind::Add)
+                    {
+                        AddToNetwork(network, action.Plan, outcomes, registry);
+                    }
+                    else
+                    {
+                        registry[action.Station]->Toggle();
+                    }
+                }
+                network.Tick(0.0);
+            }
+
+            for (Rail::Station* station : registry)
+            {
+                active.push_back(station->IsActive());
+            }
+        }
+        // the network is destroyed, so every station has written its data in OnDetach
+
+        std::vector<Outcome> result(outcomes.begin(), outcomes.end());
+        for (std::size_t i = 0; i < result.size(); i++)
+        {
+            result[i].Active = active[i];
+        }
+        return result;
+    }
+
+    // ---- running ----
+
+    std::uint64_t EnvOr(const char* name, std::uint64_t fallback)
+    {
+        const char* text = std::getenv(name);
+        if (text == nullptr)
+        {
+            return fallback;
+        }
+        char* end = nullptr;
+        std::uint64_t value = std::strtoull(text, &end, 10);
+        return (end != text && *end == '\0') ? value : fallback;
+    }
+
+    std::vector<std::size_t> ThreadCounts()
+    {
+        std::size_t hardware = std::max(1u, std::thread::hardware_concurrency());
+        std::vector<std::size_t> counts;
+        for (std::size_t count : {std::size_t{1}, std::size_t{2}, std::size_t{4}, hardware})
+        {
+            if (count <= hardware && !std::ranges::contains(counts, count))
+            {
+                counts.push_back(count);
+            }
+        }
+        return counts;
+    }
+
+    // runs the script on every thread count; returns an empty string when Rail matches the model everywhere
+    std::string Check(const Script& script)
+    {
+        std::vector<Outcome> expected = RunModel(script);
+        for (std::size_t threads : ThreadCounts())
+        {
+            std::vector<Outcome> actual = RunRail(script, threads);
+            if (actual.size() != expected.size())
+            {
+                return std::format("{} threads: {} stations in Rail, {} in the model\n{}", threads, actual.size(),
+                                   expected.size(), script.Describe());
+            }
+            for (std::size_t i = 0; i < actual.size(); i++)
+            {
+                if (actual[i] != expected[i])
+                {
+                    return std::format(
+                        "{} threads: station {} differs (sum {:#x} vs {:#x}, data {:#x} vs {:#x}, active {} vs {})\n{}",
+                        threads, i, actual[i].Sum, expected[i].Sum, actual[i].DataSum, expected[i].DataSum,
+                        actual[i].Active, expected[i].Active, script.Describe()
+                    );
+                }
+            }
+        }
+        return {};
+    }
+}
+
+TEST(Fuzz, RandomNetworksMatchTheReferenceModel)
+{
+    std::uint64_t iterations = EnvOr("RAIL_FUZZ_ITERATIONS", 200);
+    std::uint64_t firstSeed = EnvOr("RAIL_FUZZ_SEED", 1);
+
+    for (std::uint64_t seed = firstSeed; seed < firstSeed + iterations; seed++)
+    {
+        Script script = Generate(seed, 10 + static_cast<int>(seed % 30));
+        std::string failure = Check(script);
+        ASSERT_TRUE(failure.empty()) << "reproduce with RAIL_FUZZ_SEED=" << seed << " RAIL_FUZZ_ITERATIONS=1\n"
+                                     << failure;
+    }
+}
+
+TEST(Fuzz, LongRunningNetworkMatchesTheReferenceModel)
+{
+    int ticks = static_cast<int>(EnvOr("RAIL_SOAK_TICKS", 3'000));
+
+    // a fixed, busy network: many stations, every feature, thousands of ticks
+    Script script = Generate(0xC0FFEE, ticks);
+    std::string failure = Check(script);
+    ASSERT_TRUE(failure.empty()) << failure;
+}
+
+TEST(Fuzz, NetworksCanBeCreatedAndDestroyedRepeatedly)
+{
+    // one at a time, as the rule requires. every network owns a thread pool, and destroying it must never hang, crash
+    // or leak threads; a program only does it once, at exit, so this repeats it to catch rare shutdown races
+    for (std::uint64_t seed = 0; seed < 1'000; seed++)
+    {
+        Script script = Generate(seed + 10'000, 1 + static_cast<int>(seed % 3));
+        RunRail(script, ThreadCounts().back());
+    }
+}

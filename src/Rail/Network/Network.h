@@ -127,6 +127,7 @@ namespace Rail
             thread_local std::vector<Job> freed;
 
             std::size_t current = index;
+            std::size_t ran = 0;
             for (;;)
             {
                 if (network->m_Stations[current]->IsActive())
@@ -140,7 +141,7 @@ namespace Rail
 
                 for (std::size_t dependent : network->m_Dependents[current])
                 {
-                    if (network->m_Waiting[dependent].fetch_sub(1) != 1)
+                    if (network->m_DependencyCount[dependent] > 1 && network->m_Waiting[dependent].fetch_sub(1) != 1)
                     {
                         continue;
                     }
@@ -174,13 +175,24 @@ namespace Rail
                     network->m_ThreadPool.SubmitJobs(freed);
                 }
 
-                network->m_StationsLeft.fetch_sub(1);
+                // network->m_StationsLeft.fetch_sub(1);
+                ran++;
 
                 if (!keepOne)
                 {
+                    network->m_StationsLeft.fetch_sub(ran);
                     return;
                 }
                 current = next;
+            }
+        }
+
+        static void RunRootGroup(void* ctx, std::size_t group)
+        {
+            Network* network = static_cast<Network*>(ctx);
+            for (std::size_t root : network->m_RootGroups[group])
+            {
+                RunGraphStation(network, root);
             }
         }
 
@@ -206,6 +218,7 @@ namespace Rail
 
         // stations that dont wait and can fire immediately
         std::vector<std::size_t> m_Roots;
+        std::vector<std::vector<std::size_t>> m_RootGroups;
         bool m_StagesDirty = true;
 
         EventStore m_EventStore;
@@ -216,5 +229,8 @@ namespace Rail
 
         std::vector<Job> m_Jobs;
         ThreadPool m_ThreadPool;
+
+        // only one network can exist at a time
+        inline static std::atomic<bool> s_Exists{false};
     };
 }

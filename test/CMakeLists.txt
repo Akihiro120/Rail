@@ -14,6 +14,7 @@ set (RAIL_TEST_SOURCES
     ParallelObserveTests.cpp
     ParallelDispatchTests.cpp
     DataTests.cpp
+    FuzzTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})

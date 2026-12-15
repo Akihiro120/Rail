@@ -65,9 +65,16 @@ namespace Rail
                         using Clock = std::chrono::steady_clock;
                         constexpr auto spinTime = std::chrono::microseconds(20);
 
-                        while (!st.stop_requested())
+                        for (;;)
                         {
+                            // read the generation before checking for stop: if the destructor already bumped it, the
+                            // stop is visible too, otherwise the bump is still to come and will wake the wait below
                             std::size_t seen = m_Generation.load();
+                            if (st.stop_requested())
+                            {
+                                break;
+                            }
+
                             Job job;
                             if (TryPop(job))
                             {
