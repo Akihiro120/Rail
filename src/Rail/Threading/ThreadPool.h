@@ -2,7 +2,6 @@
 #include "Job.h"
 #include <algorithm>
 #include <atomic>
-#include <condition_variable>
 #include <cstdlib>
 #include <mutex>
 #include <span>
@@ -25,14 +24,19 @@ namespace Rail
 
         void Wait(std::atomic<std::size_t>* count);
 
+        bool TryRunSingleJob();
+
     private:
+        bool TryPop(Job& job);
+
         std::size_t m_NumWorkers = 0;
         bool m_ThreadsCreated = false;
 
         // work
         std::mutex m_Mtx;
-        std::condition_variable_any m_CVWork;
         std::vector<Job> m_QueuedJobs;
+        std::atomic<std::size_t> m_Sleepers{0};
+        std::atomic<std::size_t> m_Generation{0};
 
         std::vector<std::jthread> m_Threads;
     };

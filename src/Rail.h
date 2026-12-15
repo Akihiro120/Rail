@@ -7,7 +7,6 @@
 #include "Rail/Event/EventBatch.h" // IWYU pragma: export
 #include "Rail/Event/EventRef.h"   // IWYU pragma: export
 #include "Rail/Event/EventStore.h" // IWYU pragma: export
-#include "Rail/Event/Ticket.h"     // IWYU pragma: export
 
 #include "Rail/Station/Ports.h"               // IWYU pragma: export
 #include "Rail/Station/Ports/Data.h"          // IWYU pragma: export

@@ -1,7 +1,6 @@
 #include "ThreadPool.h"
 #include "Rail/Logging.h"
 #include <algorithm>
-#include <condition_variable>
 #include <iterator>
 #include <mutex>
 #include <thread>
@@ -9,11 +8,28 @@
 
 namespace Rail
 {
+
+    inline void CpuRelax()
+    {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+        _mm_pause(); // <intrin.h>
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+        __yield(); // <intrin.h>
+#elif defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+        asm volatile("yield");
+#else
+        std::this_thread::yield();
+#endif
+    }
+
     void ThreadPool::CreateThreads(std::size_t num)
     {
         // no point making more threads, we just keep the existing
         if (m_ThreadsCreated)
         {
+            RAIL_WARN("Cannot set threads after initialization");
             return;
         }
 
@@ -30,7 +46,7 @@ namespace Rail
         }
 
         m_NumWorkers = num - 1;
-        RAIL_LOG("Thread Pool created with {} threads", m_NumWorkers);
+        RAIL_LOG("Thread Pool created with {} threads", m_NumWorkers + 1);
 
         // create threads
         for (int i = 0; i < m_NumWorkers; i++)
@@ -46,42 +62,46 @@ namespace Rail
                             RAIL_FATAL("Failed to set QoS class");
                         }
 #endif
+                        using Clock = std::chrono::steady_clock;
+                        constexpr auto spinTime = std::chrono::microseconds(20);
 
-                        for (;;)
+                        while (!st.stop_requested())
                         {
+                            std::size_t seen = m_Generation.load();
                             Job job;
-                            {
-                                // sleep until a job is found
-                                std::unique_lock<std::mutex> lock(m_Mtx);
-                                // if (m_QueuedJobs.empty())
-                                // {
-                                //     std::this_thread::yield();
-                                // }
-                                m_CVWork.wait(
-                                    lock,
-                                    st,
-                                    [this]()
-                                    {
-                                        return !m_QueuedJobs.empty();
-                                    }
-                                );
-
-                                // this thread must stop, it has been requested
-                                if (st.stop_requested())
-                                {
-                                    break;
-                                }
-
-                                // acquire a job
-                                job = std::move(m_QueuedJobs.back());
-                                m_QueuedJobs.pop_back();
-                            }
-
-                            if (job.JobFunction != nullptr)
+                            if (TryPop(job))
                             {
                                 job.JobFunction(job.Context, job.Index);
                                 --*job.Counter;
+                                continue;
                             }
+
+                            bool newWork = false;
+                            auto deadline = Clock::now() + spinTime;
+                            for (int i = 0; !newWork; i++)
+                            {
+                                if (m_Generation.load(std::memory_order_relaxed) != seen)
+                                {
+                                    newWork = true;
+                                }
+                                else if (i % 64 == 63 && Clock::now() >= deadline)
+                                {
+                                    break;
+                                }
+                                else
+                                {
+                                    CpuRelax();
+                                }
+                            }
+
+                            if (newWork)
+                            {
+                                continue;
+                            }
+
+                            m_Sleepers.fetch_add(1);
+                            m_Generation.wait(seen);
+                            m_Sleepers.fetch_sub(1);
                         }
                     }
                 )
@@ -91,8 +111,45 @@ namespace Rail
         m_ThreadsCreated = true;
     }
 
+    bool ThreadPool::TryPop(Job& job)
+    {
+        std::lock_guard<std::mutex> lock(m_Mtx);
+        if (m_QueuedJobs.empty())
+        {
+            return false;
+        }
+
+        job = std::move(m_QueuedJobs.back());
+        m_QueuedJobs.pop_back();
+        return true;
+    }
+
+    bool ThreadPool::TryRunSingleJob()
+    {
+        Job job;
+        if (!TryPop(job))
+        {
+            return false;
+        }
+
+        job.JobFunction(job.Context, job.Index);
+        --*job.Counter;
+        return true;
+    }
+
     ThreadPool::~ThreadPool()
     {
+        for (auto& thread : m_Threads)
+        {
+            thread.request_stop();
+        }
+
+        // change the generation so every sleeping worker wakes up, sees the stop, and leaves its loop
+        m_Generation.fetch_add(1);
+        m_Generation.notify_all();
+
+        // joins every thread
+        m_Threads.clear();
     }
 
     void ThreadPool::SubmitJobs(std::span<Job> jobs)
@@ -104,45 +161,26 @@ namespace Rail
         }
 
         // submit jobs
-        std::lock_guard<std::mutex> lock(m_Mtx);
-        std::ranges::move(jobs, std::back_inserter(m_QueuedJobs));
+        {
+            std::lock_guard<std::mutex> lock(m_Mtx);
+            std::ranges::move(jobs, std::back_inserter(m_QueuedJobs));
+        }
 
-        // wake threads
-        m_CVWork.notify_all();
+        m_Generation.fetch_add(1);
+        if (m_Sleepers.load() > 0)
+        {
+            m_Generation.notify_all();
+        }
     }
 
     void ThreadPool::Wait(std::atomic<std::size_t>* count)
     {
-        // wait until the count is 0
-        for (;;)
+        while (count->load() != 0)
         {
-            if (count->load() == 0)
+            if (!TryRunSingleJob())
             {
-                break;
-            }
-
-            // do jobs until the wait yields
-            Job job;
-            {
-                std::lock_guard<std::mutex> lock(m_Mtx);
-                if (!m_QueuedJobs.empty())
-                {
-                    // acquire a job
-                    job = std::move(m_QueuedJobs.back());
-                    m_QueuedJobs.pop_back();
-                }
-            }
-
-            if (job.JobFunction != nullptr)
-            {
-                job.JobFunction(job.Context, job.Index);
-                --*job.Counter;
-            }
-            else
-            {
-                std::this_thread::yield();
+                CpuRelax();
             }
         }
     }
-
 }

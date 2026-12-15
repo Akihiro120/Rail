@@ -40,56 +40,57 @@ namespace Rail
         if (m_StagesDirty)
         {
             Validate();
-            BuildStages();
+            BuildGraph();
 
             m_ThreadPool.CreateThreads();
             m_StagesDirty = false;
         }
 
-        for (const auto& stage : m_Stages)
+        // reset waiting list
+        for (int i = 0; i < m_Stations.size(); i++)
         {
-            if (stage.ThreadedStages.empty() && stage.MainThreadedStages.empty())
+            m_Waiting[i].store(m_DependencyCount[i]);
+        }
+        m_StationsLeft.store(m_Stations.size());
+
+        m_Jobs.clear();
+        for (std::size_t root : m_Roots)
+        {
+            if (m_Stations[root]->m_MainThreaded)
+            {
+                std::lock_guard<std::mutex> lock(m_MainReadyMutex);
+                m_MainReady.push_back(root);
+            }
+            else
+            {
+                m_Jobs.push_back(
+                    Job{
+                        .JobFunction = RunGraphStation,
+                        .Counter = &m_JobsRunning,
+                        .Context = this,
+                        .Index = root,
+                    }
+                );
+            }
+        }
+        m_JobsRunning.fetch_add(m_Jobs.size());
+        m_ThreadPool.SubmitJobs(m_Jobs);
+
+        while (m_StationsLeft != 0 || m_JobsRunning != 0)
+        {
+            std::size_t id = 0;
+            if (TakeMainReady(id))
+            {
+                RunGraphStation(this, id);
+                continue;
+            }
+
+            if (m_ThreadPool.TryRunSingleJob())
             {
                 continue;
             }
 
-            std::atomic<std::size_t> stageCounter;
-            for (std::size_t stationId : stage.ThreadedStages)
-            {
-                if (m_Stations[stationId]->IsActive())
-                {
-                    // PERF: Run stages with a single station on the main thread
-                    // PERF: Allow the main thread to work instead of just waiting
-                    m_Jobs.push_back(
-                        Job{
-                            .JobFunction = RunStation,
-                            .Counter = &stageCounter,
-                            .Context = this,
-                            .Index = stationId,
-                        }
-                    );
-                }
-            }
-
-            if (!stage.ThreadedStages.empty())
-            {
-                stageCounter.store(m_Jobs.size());
-                m_ThreadPool.SubmitJobs(m_Jobs);
-            }
-
-            for (std::size_t stationId : stage.MainThreadedStages)
-            {
-                if (m_Stations[stationId]->IsActive())
-                {
-                    RunStation(this, stationId);
-                }
-            }
-
-            if (!stage.ThreadedStages.empty())
-            {
-                m_Jobs.clear();
-                m_ThreadPool.Wait(&stageCounter);
-            }
+            std::this_thread::yield();
         }
 
         TickNetwork();
@@ -97,6 +98,19 @@ namespace Rail
         // clear events
         m_EventStore.Clear();
         m_Tick.Tick += 1;
+    }
+
+    bool Network::TakeMainReady(std::size_t& id)
+    {
+        std::lock_guard<std::mutex> lock(m_MainReadyMutex);
+        if (m_MainReady.empty())
+        {
+            return false;
+        }
+
+        id = m_MainReady.back();
+        m_MainReady.pop_back();
+        return true;
     }
 
     void Network::TickNetwork()
@@ -281,7 +295,7 @@ namespace Rail
         return false;
     }
 
-    void Network::BuildStages()
+    void Network::BuildGraph()
     {
         std::vector<AccessMap> access;
         for (auto& station : m_Stations)
@@ -289,54 +303,38 @@ namespace Rail
             access.push_back(station->m_AccessMap);
         }
 
-        // for each station i..numStations, put them in order by stage,
-        // multiple stations can share a stage, those stations dont conflict
-        std::vector<std::size_t> stageOf(m_Stations.size(), 0);
-        std::size_t stageCount = 0;
+        m_Dependents.assign(m_Stations.size(), {});
+        m_DependencyCount.assign(m_Stations.size(), 0);
+        m_Roots.clear();
 
-        // for each station, i
-        for (int i = 0; i < m_Stations.size(); i++)
+        for (std::size_t i = 0; i < m_Stations.size(); i++)
         {
-            // check against other stations before it, j
-            for (int j = 0; j < i; j++)
+            for (std::size_t j = 0; j < i; j++)
             {
-                // check for conflict
-                // i conflicts with j
+                // auto& si = m_Stations[i];
+                // auto& sj = m_Stations[j];
                 if (Conflicts(access[i], access[j]))
                 {
-                    // try to move i in after the current stage j is on to preserve order
-                    // this is done via the + 1
-                    stageOf[i] = std::max(stageOf[i], stageOf[j] + 1);
+                    // i depends on j
+                    m_Dependents[j].push_back(i);
+
+                    // i has one more dependency to wait on
+                    m_DependencyCount[i] += 1;
                 }
             }
-
-            stageCount = std::max(stageCount, stageOf[i] + 1);
         }
 
-        m_Stages.assign(stageCount, {});
-        for (int i = 0; i < m_Stations.size(); i++)
+        // stations with a dependency count of 0 will fire first
+        for (int i = 0; i < m_DependencyCount.size(); i++)
         {
-            if (m_Stations[i]->m_MainThreaded)
+            if (m_DependencyCount[i] == 0)
             {
-                m_Stages[stageOf[i]].MainThreadedStages.push_back(i);
-                continue;
-            }
-            m_Stages[stageOf[i]].ThreadedStages.push_back(i);
-        }
-
-        // move single station stages to the main thread
-        for (int i = 0; i < m_Stages.size(); i++)
-        {
-            if (m_Stages[i].ThreadedStages.size() == 1)
-            {
-                // this threaded stage has a single station
-                // move it to main thread
-                m_Stages[i].MainThreadedStages.push_back(m_Stages[i].ThreadedStages[0]);
-                m_Stages[i].ThreadedStages.clear();
+                m_Roots.push_back(i);
             }
         }
 
-        RAIL_LOG("Stage graph built");
+        // build waiting list
+        m_Waiting = std::make_unique<std::atomic<std::size_t>[]>(m_Stations.size());
     }
 
     void Network::SetNumberOfWorkers(std::size_t num)

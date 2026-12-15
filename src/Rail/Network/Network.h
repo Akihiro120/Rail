@@ -4,10 +4,11 @@
 #include "Rail/Station/Station.h"
 #include "Rail/Threading/Job.h"
 #include "Rail/Threading/ThreadPool.h"
-#include <cstdint>
+#include <atomic>
 #include <cstdlib>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace Rail
@@ -119,12 +120,92 @@ namespace Rail
             }
         }
 
+        static void RunGraphStation(void* ctx, std::size_t index)
+        {
+            Network* network = static_cast<Network*>(ctx);
+
+            thread_local std::vector<Job> freed;
+
+            std::size_t current = index;
+            for (;;)
+            {
+                if (network->m_Stations[current]->IsActive())
+                {
+                    RunStation(network, current);
+                }
+
+                bool keepOne = false;
+                std::size_t next = 0;
+                freed.clear();
+
+                for (std::size_t dependent : network->m_Dependents[current])
+                {
+                    if (network->m_Waiting[dependent].fetch_sub(1) != 1)
+                    {
+                        continue;
+                    }
+
+                    if (network->m_Stations[dependent]->m_MainThreaded)
+                    {
+                        std::lock_guard<std::mutex> lock(network->m_MainReadyMutex);
+                        network->m_MainReady.push_back(dependent);
+                    }
+                    else if (!keepOne)
+                    {
+                        keepOne = true;
+                        next = dependent;
+                    }
+                    else
+                    {
+                        freed.push_back(
+                            Job{
+                                .JobFunction = RunGraphStation,
+                                .Counter = &network->m_JobsRunning,
+                                .Context = network,
+                                .Index = dependent,
+                            }
+                        );
+                    }
+                }
+
+                if (!freed.empty())
+                {
+                    network->m_JobsRunning.fetch_add(freed.size());
+                    network->m_ThreadPool.SubmitJobs(freed);
+                }
+
+                network->m_StationsLeft.fetch_sub(1);
+
+                if (!keepOne)
+                {
+                    return;
+                }
+                current = next;
+            }
+        }
+
+        bool TakeMainReady(std::size_t& id);
+
         void TickNetwork();
         void Validate();
-        void BuildStages();
+        void BuildGraph();
         bool Conflicts(const AccessMap& a, const AccessMap& b);
 
-        std::vector<Stage> m_Stages;
+        // std::vector<Stage> m_Stages;
+        // what stations depends on this station
+        std::vector<std::vector<std::size_t>> m_Dependents;
+
+        // how many stations this station waits for
+        std::vector<std::size_t> m_DependencyCount;
+        std::unique_ptr<std::atomic<std::size_t>[]> m_Waiting;
+        std::atomic<std::size_t> m_StationsLeft{0};
+        std::atomic<std::size_t> m_JobsRunning{0};
+
+        std::mutex m_MainReadyMutex;
+        std::vector<std::size_t> m_MainReady;
+
+        // stations that dont wait and can fire immediately
+        std::vector<std::size_t> m_Roots;
         bool m_StagesDirty = true;
 
         EventStore m_EventStore;
