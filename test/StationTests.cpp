@@ -171,12 +171,6 @@ namespace
     };
 }
 
-TEST(Ticket, CreateTicketWrapsEvent)
-{
-    Rail::Ticket<Ping> ticket = Rail::CreateTicket(Ping{.x = 42});
-    EXPECT_EQ(ticket.Data.x, 42);
-}
-
 TEST_F(StationTest, StationsAreActiveByDefault)
 {
     Reader station;

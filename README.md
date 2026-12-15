@@ -67,14 +67,24 @@ int main()
 }
 ```
 
+## Performance
+
+Measured on an Apple M4 in a Release build ([full results](BENCHMARKS.md)):
+
+- **4.9 ns** to move an event from one station to another, about 200 million events a second on one thread
+- **83 ns** for a whole tick of a two-station network
+- **3.85x** on 5 threads for independent pipelines, where 4.0x is the most 5 threads allow
+- **3.2x** faster than a plain `for` loop for `Data::Parallel` over heavy elements on 5 threads
+- the same results on every run and every thread count
+
 ## Ports
 
 A Station declares one port per event type it uses. Ports are the only way to touch events.
 
 | Port | Declare | Use |
 | --- | --- | --- |
-| Read | `RAIL_READ(name, T)` | `Observe()` yields `const T&`; `Any()`, `Count()` |
-| Modify | `RAIL_MODIFY(name, T)` | `Dispatch()` yields refs with `Mutable()` and `Handle()`; `Any()`, `Count()` |
+| Read | `RAIL_READ(name, T)` | `Observe()` yields `const T&`; `ParallelObserve(...)`; `Any()`, `Count()` |
+| Modify | `RAIL_MODIFY(name, T)` | `Dispatch()` yields refs with `Mutable()` and `Handle()`; `ParallelDispatch(...)`; `Any()`, `Count()` |
 | Write | `RAIL_WRITE(name, T)` | `Emit(T&&)`: visible to later Stations this tick |
 | Deferred write | `RAIL_WRITE_DEFER(name, T)` | `Emit(T&&)`: visible to every Station next tick |
 
@@ -99,8 +109,47 @@ class Window : public Rail::Station
 };
 ```
 
-Set the number of worker threads with `network.SetNumberOfWorkers(n)` before the first tick. The default is half the
-hardware threads.
+`network.SetNumberOfWorkers(n)` sets how many threads run Stations, counting the thread that calls `Tick`, so `1` runs
+everything on that thread. Call it before the first tick; later calls are ignored. The default is half the hardware
+threads. `0`, or more than the hardware threads, logs a fatal message and is corrected.
+
+## Parallel loops
+
+A Station can split its own loops over the thread pool. Every parallel loop takes the `tick`, a chunk size and a
+function that is called once per element:
+
+| Loop | Calls `fn` with | For |
+| --- | --- | --- |
+| `m_In.ParallelObserve(tick, chunkSize, fn)` | `const T&` | every unhandled event of a `RAIL_READ` port |
+| `m_In.ParallelDispatch(tick, chunkSize, fn)` | `Rail::EventRef<T>` | every unhandled event of a `RAIL_MODIFY` port |
+| `m_Data.Parallel(tick, chunkSize, fn)` | `T&` | every element of a `RAIL_DATA` |
+
+`RAIL_DATA(name, T)` is a Station's own storage for data that isn't an event, such as particles or bodies. It keeps its
+contents between ticks and works like a list on the Station's thread: `Add`, `Emplace`, `Remove(index)`, `RemoveIf`,
+`Clear`, `Reserve`, `Size`, `Empty`, `[]` and range-`for`. It is not a port, so it never affects scheduling.
+
+```cpp
+class Simulation : public Rail::Station
+{
+    RAIL_DATA(m_Bodies, Body);
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        float dt = static_cast<float>(tick.DeltaTime);
+        m_Bodies.Parallel(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
+    }
+};
+```
+
+- A chunk size of `0` lets Rail choose. Use a bigger chunk when each element is cheap, a smaller one when it is
+  expensive. Rail makes chunks bigger when needed to keep a loop to at most 64 chunks (`RAIL_PARALLEL_CHUNK_LIMIT`).
+- `fn` runs on several threads at once. It may only change the element it is given; anything else it writes to must be
+  safe to share, such as an atomic.
+- Don't `Emit` inside a loop: collect what you need and emit after it. Debug builds assert.
+- Don't add or remove elements of a `RAIL_DATA` while it is looping over itself. Debug builds assert.
+- `Handle()` inside `ParallelDispatch` hides the event from later Stations, not from the rest of the same loop.
+- Loops in a main-threaded Station, and loops that fit in one chunk, run on the calling thread.
+- If `fn` throws, the loop still finishes and the first exception is rethrown from the loop on the Station's thread.
 
 ## Station lifecycle
 
@@ -112,6 +161,9 @@ hardware threads.
 | `OnDetach()` | once, when the network is destroyed |
 
 `Activate()`, `Deactivate()` and `Toggle()` control whether a Station ticks.
+
+If `OnTick` throws, Rail logs an error, discards the events the Station emitted and handled that tick, and deactivates
+it; the rest of the network keeps running. Changes made through `Mutable()` or to a `RAIL_DATA` are not undone.
 
 ## Logging
 
@@ -152,7 +204,8 @@ target_link_libraries(MyApp PRIVATE Rail::Rail)
 | `example/Basic` | produce, modify, handle and read events |
 | `example/GLFW` | key presses as events, a main-threaded window, exiting on Escape |
 | `example/Parallel` | checks parallel layouts give correct results and reports how much they overlapped |
-| `example/Benchmark` | times `Tick` for common layouts |
+| `example/Particles` | a particle simulation using `RAIL_DATA`, `Parallel`, `ParallelDispatch` and `ParallelObserve` |
+| `example/Benchmark` | times `Tick` for common layouts and the parallel loops, on one thread and on several |
 
 To add one, create `example/<Name>/` with your sources and a `CMakeLists.txt` containing
 `rail_add_example(<Name> Main.cpp)`.
