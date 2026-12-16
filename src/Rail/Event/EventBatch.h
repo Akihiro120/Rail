@@ -1,7 +1,9 @@
 #pragma once
 #include "Rail/Logging.h"
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
+#include <mutex>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -15,6 +17,9 @@ namespace Rail
         T Event;
         bool Handled = false;
         bool PendingHandled = false;
+
+        // where a shared write sorts, its station's add order + 1; every other event is 0
+        std::uint32_t Order = 0;
     };
 
     // an interface for type erasure in storage
@@ -96,6 +101,23 @@ namespace Rail
             m_StagedNextEvents.clear();
         }
 
+        // commits the events of a shared writer. shared writers of one type run at the same time and finish in any
+        // order, so each one's events are put after those of stations added before it, not at the end. anything else
+        // in the batch either comes from an earlier station or from a shared writer running alongside this one
+        void CommitShared(std::vector<EventSlot<T>>& staged, std::uint32_t order)
+        {
+            std::lock_guard<std::mutex> lock(m_SharedMutex);
+
+            for (EventSlot<T>& event : staged)
+            {
+                event.Order = order;
+            }
+
+            auto at = std::ranges::upper_bound(m_CurrentEvents, order, {}, &EventSlot<T>::Order);
+            m_CurrentEvents.insert(at, std::make_move_iterator(staged.begin()), std::make_move_iterator(staged.end()));
+            staged.clear();
+        }
+
         virtual void Rollback() override
         {
             for (EventSlot<T>& event : m_CurrentEvents)
@@ -159,5 +181,8 @@ namespace Rail
         // this is for events that are added, they will remain staged until committed
         std::vector<EventSlot<T>> m_StagedEvents;
         std::vector<EventSlot<T>> m_StagedNextEvents;
+
+        // shared writers commit from several threads at once
+        std::mutex m_SharedMutex;
     };
 }

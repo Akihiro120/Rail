@@ -69,7 +69,11 @@ namespace Rail
             auto [it, inserted] = m_AccessMap.try_emplace(port->EventType, port->Access);
             if (!inserted)
             {
-                it->second = std::max(it->second, port->Access);
+                // a station that reads what it share-writes must still wait for the other shared writers
+                bool readAndShared = (it->second == PortAccess::Read && port->Access == PortAccess::WriteShared) ||
+                                     (it->second == PortAccess::WriteShared && port->Access == PortAccess::Read);
+
+                it->second = readAndShared ? PortAccess::Write : std::max(it->second, port->Access);
             }
         }
     }

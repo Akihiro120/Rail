@@ -4,6 +4,7 @@
 #include "Rail/Station/Ports/PortBase.h"
 #include "Rail/Station/TickContext.h"
 #include <concepts>
+#include <cstdint>
 #include <vector>
 
 namespace Rail
@@ -31,6 +32,8 @@ namespace Rail
         friend class Modify;
         template <Concept::IsEvent T>
         friend class WriteDefer;
+        template <Concept::IsEvent T>
+        friend class WriteShared;
 
         friend class Task;
         friend class Network;
@@ -72,6 +75,10 @@ namespace Rail
         std::vector<IEventBatch*> m_CommitList;
         AccessMap m_AccessMap;
         bool m_MainThreaded = false;
+
+        // its add order + 1 while ticking, and 0 in OnAttach, which commits before the tick like every other event;
+        // shared writes use it to keep their events in add order
+        std::uint32_t m_Order = 0;
     };
 
     namespace Concept

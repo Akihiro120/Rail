@@ -8,6 +8,7 @@ namespace Rail
     enum class PortAccess
     {
         Read,
+        WriteShared,
         Modify,
         Write,
         WriteDefer,

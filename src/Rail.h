@@ -14,6 +14,7 @@
 #include "Rail/Station/Ports/Read.h"          // IWYU pragma: export
 #include "Rail/Station/Ports/Write.h"         // IWYU pragma: export
 #include "Rail/Station/Ports/WriteDeferred.h" // IWYU pragma: export
+#include "Rail/Station/Ports/WriteShared.h"   // IWYU pragma: export
 #include "Rail/Station/Station.h"             // IWYU pragma: export
 
 #include "Rail/Network/Network.h"       // IWYU pragma: export

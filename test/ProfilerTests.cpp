@@ -112,6 +112,11 @@ namespace ProfileTest
         RAIL_READ(m_PingAgain, Ping);
     };
 
+    class SharedWriter : public Rail::Station
+    {
+        RAIL_WRITE_SHARED(m_Out, Ping);
+    };
+
     template <typename T>
     class Holder : public Rail::Station
     {
@@ -273,6 +278,18 @@ TEST_F(GraphTest, EachTypeIsListedOnce)
     network.AddStation<PingPongReader>();
 
     EXPECT_TRUE(Contains(network.DumpGraph(), "s0 -->|\"RailTest::Ping, RailTest::Pong\"| s1"));
+}
+
+TEST_F(GraphTest, SharedWritersHaveNoEdgeBetweenThem)
+{
+    network.AddStation<SharedWriter>();
+    network.AddStation<SharedWriter>();
+    network.AddStation<Reader>();
+
+    std::string graph = network.DumpGraph();
+    EXPECT_FALSE(Contains(graph, "s0 -->|\"RailTest::Ping\"| s1"));
+    EXPECT_TRUE(Contains(graph, "s0 -->|\"RailTest::Ping\"| s2"));
+    EXPECT_TRUE(Contains(graph, "s1 -->|\"RailTest::Ping\"| s2"));
 }
 
 TEST_F(GraphTest, AngleBracketsAndQuotesAreEscaped)

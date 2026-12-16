@@ -38,6 +38,12 @@
         this                                                                                                           \
     }
 
+#define RAIL_WRITE_SHARED(name, ...)                                                                                   \
+    Rail::WriteShared<__VA_ARGS__> name                                                                                \
+    {                                                                                                                  \
+        this                                                                                                           \
+    }
+
 #define RAIL_MODIFY(name, ...)                                                                                         \
     Rail::Modify<__VA_ARGS__> name                                                                                     \
     {                                                                                                                  \

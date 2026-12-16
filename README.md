@@ -253,11 +253,17 @@ A Station declares one port per event type it uses. Ports are the only way to to
 | Modify | `RAIL_MODIFY(name, T)` | `Dispatch()` yields refs with `Mutable()` and `Handle()`; `ParallelDispatch(...)`; `Any()`, `Count()` |
 | Write | `RAIL_WRITE(name, T)` | `Emit(T&&)`: visible to later Stations this tick |
 | Deferred write | `RAIL_WRITE_DEFER(name, T)` | `Emit(T&&)`: visible to every Station next tick |
+| Shared write | `RAIL_WRITE_SHARED(name, T)` | `Emit(T&&)`: like a write, but other shared writers of `T` don't wait for it |
 
 `Handle()` hides an event from every Station that runs after this one.
 
 `Latest()` returns the most recent unhandled event, or `nullptr` if there are none. `Single()` returns the only one, and
 debug builds assert there is exactly one. Both are for events emitted once per tick, such as input or a camera.
+
+Two Stations that write the same type normally run one after the other. Stations that only share-write it run at the
+same time, and their events still end up in the order the Stations were added, so the result is the same on any number
+of threads. It suits types many Stations produce, such as draw lists, sounds or debug lines. A Station that also reads
+or modifies the type it share-writes still waits for the others.
 
 ## Threads
 
@@ -362,21 +368,13 @@ Station; the one that owns that ID acts on it and the rest ignore it.
 (a locked door, a key or a potion) are data inside that Station. Stations of the same kind would write the same events
 and run one after the other anyway.
 
-**Give each writer its own event type when they should run in parallel.** Two Stations writing the same type always
-run one after the other, and Rail reports this on the first tick. A tag template keeps it short:
+**Share-write types that many Stations produce.** Two Stations writing the same type with `RAIL_WRITE` run one after
+the other, and Rail reports this on the first tick. With `RAIL_WRITE_SHARED` they run at the same time, and every
+reader still has one port:
 
 ```cpp
-template <typename Source>
-struct Draws : Rail::Event
-{
-    std::vector<DrawItem> Items;
-};
-
-struct FromDoors {};
-struct FromEnemies {};
-
-RAIL_WRITE(m_Draws, Draws<FromDoors>);   // in Doors
-RAIL_WRITE(m_Draws, Draws<FromEnemies>); // in Enemies
+RAIL_WRITE_SHARED(m_Draws, Draws); // in Doors, Enemies, Items ...
+RAIL_READ(m_Draws, Draws);         // in the renderer, which sees every Station's draws in add order
 ```
 
 ## Logging
@@ -407,9 +405,9 @@ std::cout << network.DumpGraph();
 ## Testing
 
 Besides the unit tests, `test/FuzzTests.cpp` builds random networks that use every feature (reading, modifying,
-handling, writing and deferring events, parallel loops, main-threaded Stations, Stations that throw, are toggled or
-are added mid-run) and checks them on several thread counts against a simple model that runs the same network one
-Station at a time. To run it for longer:
+handling, writing, share-writing and deferring events, parallel loops, main-threaded Stations, Stations that throw, are
+toggled or are added mid-run) and checks them on several thread counts against a simple model that runs the same
+network one Station at a time, including the order each Station sees events in. To run it for longer:
 
 ```sh
 RAIL_FUZZ_ITERATIONS=20000 RAIL_SOAK_TICKS=200000 build/test/RailTests --gtest_filter='Fuzz.*'

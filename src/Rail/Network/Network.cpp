@@ -183,15 +183,17 @@ namespace Rail
             for (int p = 0; p < crntStation.m_Ports.size(); p++)
             {
                 const PortBase& port = *crntStation.m_Ports[p];
-                bool isWriter = port.Access == PortAccess::Write || port.Access == PortAccess::WriteDefer;
+                bool isWriter = port.Access == PortAccess::Write || port.Access == PortAccess::WriteDefer ||
+                                port.Access == PortAccess::WriteShared;
 
                 // a station can have several ports of the same type, so only check each type once per side
                 bool alreadyChecked = false;
                 for (int q = 0; q < p; q++)
                 {
                     const PortBase& earlierPort = *crntStation.m_Ports[q];
-                    bool earlierIsWriter =
-                        earlierPort.Access == PortAccess::Write || earlierPort.Access == PortAccess::WriteDefer;
+                    bool earlierIsWriter = earlierPort.Access == PortAccess::Write ||
+                                           earlierPort.Access == PortAccess::WriteDefer ||
+                                           earlierPort.Access == PortAccess::WriteShared;
 
                     if (earlierPort.EventType == port.EventType && earlierIsWriter == isWriter)
                     {
@@ -206,22 +208,34 @@ namespace Rail
 
                 if (isWriter)
                 {
-                    // two stations writing the same type always run one after the other, report each pair once
+                    // two stations writing the same type run one after the other, unless both only share-write it.
+                    // report each pair once
                     for (int j = i + 1; j < m_Stations.size(); j++)
                     {
-                        for (auto& otherPort : m_Stations[j]->m_Ports)
+                        const Station& otherStation = *m_Stations[j];
+                        bool bothShared = crntStation.m_AccessMap.at(port.EventType) == PortAccess::WriteShared &&
+                                          otherStation.m_AccessMap.contains(port.EventType) &&
+                                          otherStation.m_AccessMap.at(port.EventType) == PortAccess::WriteShared;
+                        if (bothShared)
                         {
-                            bool otherIsWriter =
-                                otherPort->Access == PortAccess::Write || otherPort->Access == PortAccess::WriteDefer;
+                            continue;
+                        }
+
+                        for (auto& otherPort : otherStation.m_Ports)
+                        {
+                            bool otherIsWriter = otherPort->Access == PortAccess::Write ||
+                                                 otherPort->Access == PortAccess::WriteDefer ||
+                                                 otherPort->Access == PortAccess::WriteShared;
 
                             if (otherPort->EventType == port.EventType && otherIsWriter)
                             {
                                 RAIL_INFO(
-                                    "{0} (#{1}) and {2} (#{3}) both write {4}, so they run one after the other. Give "
-                                    "each its own event type if they should run in parallel",
+                                    "{0} (#{1}) and {2} (#{3}) both write {4}, so they run one after the other. Use "
+                                    "RAIL_WRITE_SHARED in both, or give each its own event type, if they should run "
+                                    "in parallel",
                                     crntStation.GetName(),
                                     i,
-                                    m_Stations[j]->GetName(),
+                                    otherStation.GetName(),
                                     j,
                                     port.EventName
                                 );
@@ -283,7 +297,7 @@ namespace Rail
                             continue;
                         }
 
-                        if (otherPort->Access == PortAccess::Write)
+                        if (otherPort->Access == PortAccess::Write || otherPort->Access == PortAccess::WriteShared)
                         {
                             writes = true;
                         }
@@ -348,8 +362,15 @@ namespace Rail
 
             // see if at least one member of the access map of another station
             // for a type is writing it, if it is then they conflict
-            // otherwise they do not conflict
-            if (it != b.end() && !(accessA == PortAccess::Read && it->second == PortAccess::Read))
+            // otherwise they do not conflict. shared writers of a type don't conflict with each other either
+            if (it == b.end())
+            {
+                continue;
+            }
+
+            bool bothRead = accessA == PortAccess::Read && it->second == PortAccess::Read;
+            bool bothShared = accessA == PortAccess::WriteShared && it->second == PortAccess::WriteShared;
+            if (!bothRead && !bothShared)
             {
                 return true;
             }

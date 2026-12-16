@@ -73,7 +73,8 @@ namespace Rail
                     return;
                 }
 
-                // add station to railing
+                // add station to railing, from now on its shared writes sort by where it was added
+                station->m_Order = static_cast<std::uint32_t>(m_Stations.size() + 1);
                 m_Stations.push_back(std::move(station));
                 RAIL_INFO("Station has been added");
 

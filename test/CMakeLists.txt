@@ -15,6 +15,7 @@ set (RAIL_TEST_SOURCES
     ParallelDispatchTests.cpp
     DataTests.cpp
     FuzzTests.cpp
+    WriteSharedTests.cpp
     ChunkIndexTests.cpp
     ProfilerTests.cpp
 )

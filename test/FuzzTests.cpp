@@ -3,8 +3,8 @@
 // stations were added. The model is written from the rules in the README, not from Rail's code, so any difference is
 // either a bug in Rail or a rule the README gets wrong.
 //
-// Each network mixes everything a station can do: reading, modifying, handling, writing and deferring events, parallel
-// loops over events and over RAIL_DATA, main-threaded stations, stations that throw and get deactivated, stations
+// Each network mixes everything a station can do: reading, modifying, handling, writing, share-writing and deferring
+// events, parallel loops over events and over RAIL_DATA, main-threaded stations, stations that throw and get deactivated, stations
 // toggled between ticks and stations added while the network is running.
 //
 // Environment variables, for longer runs than the default:
@@ -59,6 +59,13 @@ namespace
         return Mix(id * 77 + type * 1'000 + static_cast<std::uint64_t>(index));
     }
 
+    // what a station takes from an event. stations that loop one at a time also mix in the event's position, so events
+    // in the wrong order show; parallel loops visit events in any order, so they only use the value
+    std::uint64_t SeenValue(std::uint64_t value, std::size_t position, bool ordered)
+    {
+        return ordered ? Mix(value ^ Mix(position + 1)) : Mix(value);
+    }
+
     std::uint64_t DataStart(std::uint64_t id, int index)
     {
         return Mix(id * 1'000 + static_cast<std::uint64_t>(index));
@@ -71,6 +78,7 @@ namespace
         Modify,
         Write,
         Defer,
+        Shared,
     };
 
     enum class Fail : std::uint8_t
@@ -100,7 +108,7 @@ namespace
 
         std::string Describe() const
         {
-            static constexpr const char* names[] = {"-", "read", "modify", "write", "defer"};
+            static constexpr const char* names[] = {"-", "read", "modify", "write", "defer", "shared"};
             std::string text = std::format("station {}:", Id);
             for (std::size_t t = 0; t < Types; t++)
             {
@@ -181,7 +189,8 @@ namespace
             mode = roll < 45 ? Mode::None
                  : roll < 62 ? Mode::Read
                  : roll < 78 ? Mode::Modify
-                 : roll < 92 ? Mode::Write
+                 : roll < 87 ? Mode::Write
+                 : roll < 95 ? Mode::Shared
                              : Mode::Defer;
         }
         plan.MainThreaded = chance(15);
@@ -246,7 +255,7 @@ namespace
             // events emitted in OnAttach are committed straight away, so they are seen on the next tick
             for (std::size_t t = 0; t < Types; t++)
             {
-                if (plan.Modes[t] == Mode::Write)
+                if (plan.Modes[t] == Mode::Write || plan.Modes[t] == Mode::Shared)
                 {
                     for (int i = 0; i < plan.AttachEmits; i++)
                     {
@@ -322,8 +331,10 @@ namespace
 
             std::uint64_t sum = 0;
             std::vector<std::pair<std::size_t, std::size_t>> handles;
+            bool ordered = !plan.ParallelLoops;
             for (std::size_t t = 0; t < Types; t++)
             {
+                std::size_t position = 0;
                 for (std::size_t i = 0; i < m_Current[t].size(); i++)
                 {
                     Slot& slot = m_Current[t][i];
@@ -333,11 +344,11 @@ namespace
                     }
                     if (plan.Modes[t] == Mode::Read)
                     {
-                        sum += Mix(slot.Value);
+                        sum += SeenValue(slot.Value, position++, ordered);
                     }
                     else if (plan.Modes[t] == Mode::Modify)
                     {
-                        sum += Mix(slot.Value);
+                        sum += SeenValue(slot.Value, position++, ordered);
                         slot.Value = Mix(slot.Value ^ plan.Id);
                         if (slot.Value % 4 == 0)
                         {
@@ -368,7 +379,7 @@ namespace
             {
                 for (int i = 0; i < plan.Emits; i++)
                 {
-                    if (plan.Modes[t] == Mode::Write)
+                    if (plan.Modes[t] == Mode::Write || plan.Modes[t] == Mode::Shared)
                     {
                         m_Current[t].push_back(Slot{.Value = EmitValue(sum, tick, plan.Id, t, i, false)});
                     }
@@ -421,6 +432,7 @@ namespace
         std::optional<Rail::Modify<T>> Modify;
         std::optional<Rail::Write<T>> Write;
         std::optional<Rail::WriteDefer<T>> Defer;
+        std::optional<Rail::WriteShared<T>> Shared;
     };
 
     template <std::size_t... Ns> auto MakePorts(std::index_sequence<Ns...>)
@@ -503,6 +515,9 @@ namespace
             case Mode::Defer:
                 ports.Defer.emplace(this);
                 break;
+            case Mode::Shared:
+                ports.Shared.emplace(this);
+                break;
             case Mode::None:
                 break;
             }
@@ -516,11 +531,15 @@ namespace
         template <std::size_t N> void AttachEmitsFor()
         {
             auto& ports = std::get<N>(m_Ports);
-            if (ports.Write)
+            for (int i = 0; i < m_Plan.AttachEmits; i++)
             {
-                for (int i = 0; i < m_Plan.AttachEmits; i++)
+                if (ports.Write)
                 {
                     ports.Write->Emit(FuzzEvent<N>{.Value = AttachValue(m_Plan.Id, N, i)});
+                }
+                else if (ports.Shared)
+                {
+                    ports.Shared->Emit(FuzzEvent<N>{.Value = AttachValue(m_Plan.Id, N, i)});
                 }
             }
         }
@@ -547,18 +566,18 @@ namespace
                 }
 
                 std::uint64_t sum = 0;
+                std::size_t position = 0;
                 for (const FuzzEvent<N>& event : ports.Read->Observe())
                 {
-                    sum += Mix(event.Value);
+                    sum += SeenValue(event.Value, position++, true);
                 }
                 return sum;
             }
 
             if (ports.Modify)
             {
-                auto change = [id](Rail::EventRef<FuzzEvent<N>> event) -> std::uint64_t
+                auto change = [id](Rail::EventRef<FuzzEvent<N>> event, std::uint64_t seen) -> std::uint64_t
                 {
-                    std::uint64_t seen = Mix(event->Value);
                     event.Mutable().Value = Mix(event->Value ^ id);
                     if (event->Value % 4 == 0)
                     {
@@ -572,15 +591,16 @@ namespace
                     std::atomic<std::uint64_t> sum{0};
                     ports.Modify->ParallelDispatch(
                         tick, 2, [&sum, &change](Rail::EventRef<FuzzEvent<N>> event)
-                        { sum.fetch_add(change(event), std::memory_order_relaxed); }
+                        { sum.fetch_add(change(event, SeenValue(event->Value, 0, false)), std::memory_order_relaxed); }
                     );
                     return sum.load();
                 }
 
                 std::uint64_t sum = 0;
+                std::size_t position = 0;
                 for (auto event : ports.Modify->Dispatch())
                 {
-                    sum += change(event);
+                    sum += change(event, SeenValue(event->Value, position++, true));
                 }
                 return sum;
             }
@@ -605,6 +625,10 @@ namespace
                 else if (ports.Defer)
                 {
                     ports.Defer->Emit(FuzzEvent<N>{.Value = EmitValue(sum, tick, m_Plan.Id, N, i, true)});
+                }
+                else if (ports.Shared)
+                {
+                    ports.Shared->Emit(FuzzEvent<N>{.Value = EmitValue(sum, tick, m_Plan.Id, N, i, false)});
                 }
             }
         }
