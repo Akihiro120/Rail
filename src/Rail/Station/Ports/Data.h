@@ -4,6 +4,7 @@
 #include "Rail/Station/TickContext.h"
 #include "Rail/Threading/ParallelFor.h"
 #include <algorithm>
+#include <concepts>
 #include <exception>
 #include <mutex>
 #include <span>
@@ -129,7 +130,15 @@ namespace Rail
                 for (std::size_t i = start; i < end; i++)
                 {
                     T& slot = state->slots[i];
-                    (state->fn)(slot);
+                    // the function can also take the chunk index, which no other thread uses at the same time
+                    if constexpr (std::invocable<Func&, T&, std::size_t>)
+                    {
+                        (state->fn)(slot, chunkIndex);
+                    }
+                    else
+                    {
+                        (state->fn)(slot);
+                    }
                 }
             }
             catch (...)

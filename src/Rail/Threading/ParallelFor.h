@@ -12,6 +12,9 @@
 
 namespace Rail
 {
+    // the most chunks a parallel loop is split into, so chunk indexes are always below this
+    inline constexpr std::size_t MaxChunks = RAIL_PARALLEL_CHUNK_LIMIT;
+
     struct ParallelForState
     {
         std::array<Job, RAIL_PARALLEL_CHUNK_LIMIT> Chunks;

@@ -5,6 +5,7 @@
 #include "Rail/Event/Event.h"
 #include "Rail/Station/Station.h"
 #include "Rail/Threading/ParallelFor.h"
+#include <concepts>
 #include <exception>
 #include <mutex>
 #include <ranges>
@@ -72,7 +73,15 @@ namespace Rail
                     EventSlot<T>& slot = state->slots[i];
                     if (!slot.Handled)
                     {
-                        (state->fn)(std::as_const(slot.Event));
+                        // the function can also take the chunk index, which no other thread uses at the same time
+                        if constexpr (std::invocable<Func&, const T&, std::size_t>)
+                        {
+                            (state->fn)(std::as_const(slot.Event), chunkIndex);
+                        }
+                        else
+                        {
+                            (state->fn)(std::as_const(slot.Event));
+                        }
                     }
                 }
             }

@@ -8,6 +8,7 @@
 #include "Rail/Station/Station.h"
 #include "Rail/Threading/ParallelFor.h"
 #include <algorithm>
+#include <concepts>
 #include <exception>
 #include <ranges>
 
@@ -77,7 +78,15 @@ namespace Rail
                     EventSlot<T>& slot = state->slots[i];
                     if (!slot.Handled)
                     {
-                        (state->fn)(EventRef<T>(slot));
+                        // the function can also take the chunk index, which no other thread uses at the same time
+                        if constexpr (std::invocable<Func&, EventRef<T>, std::size_t>)
+                        {
+                            (state->fn)(EventRef<T>(slot), chunkIndex);
+                        }
+                        else
+                        {
+                            (state->fn)(EventRef<T>(slot));
+                        }
                     }
                 }
             }

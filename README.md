@@ -312,6 +312,13 @@ class Simulation : public Rail::Station
 - `Handle()` inside `ParallelDispatch` hides the event from later Stations, not from the rest of the same loop.
 - Loops in a main-threaded Station, and loops that fit in one chunk, run on the calling thread.
 - If `fn` throws, the loop still finishes and the first exception is rethrown from the loop on the Station's thread.
+- `fn` can take the chunk index as a second argument. Chunks are below `Rail::MaxChunks` and no two threads work on the
+  same chunk at once, so it can index per-chunk resources, such as scratch buffers or command lists, without locks:
+
+```cpp
+std::array<std::vector<Hit>, Rail::MaxChunks> hits;
+m_Bodies.Parallel(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].push_back(Test(body)); });
+```
 
 ## Station lifecycle
 
