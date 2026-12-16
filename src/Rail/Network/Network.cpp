@@ -53,7 +53,11 @@ namespace Rail
             Validate();
             BuildGraph();
 
-            m_ThreadPool.CreateThreads();
+            // the default thread count, unless SetNumberOfWorkers or an earlier rebuild already made the threads
+            if (!m_ThreadPool.ThreadsCreated())
+            {
+                m_ThreadPool.CreateThreads();
+            }
             m_StagesDirty = false;
 
             std::vector<std::size_t> ordinaryRoots;

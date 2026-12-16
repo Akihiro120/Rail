@@ -677,6 +677,64 @@ TEST(Workers, MoreThanTheHardwareThreadsIsClamped)
     EXPECT_LE(PoolThreadsUsed(network, 20).size(), HardwareThreads());
 }
 
+TEST(Workers, SettingTheWorkersOnceDoesNotWarn)
+{
+    LogCapture logs;
+    Rail::Network network;
+    network.SetNumberOfWorkers(1);
+    PoolThreadsUsed(network, 5);
+
+    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 0);
+}
+
+TEST(Workers, AddingStationsAfterTheFirstTickDoesNotWarn)
+{
+    // every added station rebuilds the graph, but the threads are only made once
+    LogCapture logs;
+    Rail::Network network;
+    ThreadLog log;
+    network.AddStation<PoolStation<0>>(&log);
+    network.Tick(0.0);
+    network.AddStation<PoolStation<1>>(&log);
+    network.Tick(0.0);
+
+    EXPECT_EQ(log.Ids.size(), 3u);
+    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 0);
+}
+
+TEST(Workers, SettingTheWorkersAgainWarnsAndIsIgnored)
+{
+    LogCapture logs;
+    Rail::Network network;
+    network.SetNumberOfWorkers(1);
+    network.SetNumberOfWorkers(2);
+
+    // still one thread: the second call changed nothing
+    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 1);
+    EXPECT_EQ(PoolThreadsUsed(network, 20), (std::set{std::this_thread::get_id()}));
+}
+
+TEST(Workers, SettingTheWorkersAfterTheFirstTickWarnsAndIsIgnored)
+{
+    LogCapture logs;
+    Rail::Network network;
+    network.SetNumberOfWorkers(1);
+
+    ThreadLog log;
+    network.AddStation<PoolStation<0>>(&log);
+    network.AddStation<PoolStation<1>>(&log);
+    network.Tick(0.0);
+    network.SetNumberOfWorkers(2);
+    for (int i = 0; i < 20; ++i)
+    {
+        network.Tick(0.0);
+    }
+
+    // still one thread: the second call changed nothing
+    EXPECT_EQ(logs.Count(Rail::LogType::Warn), 1);
+    EXPECT_EQ(std::set<std::thread::id>(log.Ids.begin(), log.Ids.end()), (std::set{std::this_thread::get_id()}));
+}
+
 TEST(Workers, MainThreadedStationsDoNotNeedTheWorkers)
 {
     // main-threaded stations run on the ticking thread whatever the thread count

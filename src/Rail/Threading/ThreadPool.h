@@ -31,6 +31,11 @@ namespace Rail
             return m_NumWorkers;
         }
 
+        bool ThreadsCreated() const
+        {
+            return m_ThreadsCreated;
+        }
+
     private:
         bool TryPop(Job& job);
 
