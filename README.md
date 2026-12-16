@@ -249,12 +249,15 @@ A Station declares one port per event type it uses. Ports are the only way to to
 
 | Port | Declare | Use |
 | --- | --- | --- |
-| Read | `RAIL_READ(name, T)` | `Observe()` yields `const T&`; `ParallelObserve(...)`; `Any()`, `Count()` |
+| Read | `RAIL_READ(name, T)` | `Observe()` yields `const T&`; `ParallelObserve(...)`; `Latest()`, `Single()`; `Any()`, `Count()` |
 | Modify | `RAIL_MODIFY(name, T)` | `Dispatch()` yields refs with `Mutable()` and `Handle()`; `ParallelDispatch(...)`; `Any()`, `Count()` |
 | Write | `RAIL_WRITE(name, T)` | `Emit(T&&)`: visible to later Stations this tick |
 | Deferred write | `RAIL_WRITE_DEFER(name, T)` | `Emit(T&&)`: visible to every Station next tick |
 
 `Handle()` hides an event from every Station that runs after this one.
+
+`Latest()` returns the most recent unhandled event, or `nullptr` if there are none. `Single()` returns the only one, and
+debug builds assert there is exactly one. Both are for events emitted once per tick, such as input or a camera.
 
 ## Threads
 
@@ -324,12 +327,58 @@ class Simulation : public Rail::Station
 If `OnTick` throws, Rail logs an error, discards the events the Station emitted and handled that tick, and deactivates
 it; the rest of the network keeps running. Changes made through `Mutable()` or to a `RAIL_DATA` are not undone.
 
+## Patterns
+
+These are ways of structuring a program that keep Stations independent and let Rail run them in parallel.
+
+**One owner per piece of data.** Every piece of state (enemies, physics bodies, GPU resources) belongs to one Station,
+kept in its members or a `RAIL_DATA`. Only the owner changes it, and only inside its own `OnTick`.
+
+**Read through views, change through requests.** Other Stations never touch the owner's data directly:
+
+- To read it, the owner emits an event holding a `const` pointer to its data, such as
+  `struct PhysicsView : Rail::Event { const PhysicsWorld* World; };`. Readers are scheduled after the owner, and the
+  owner doesn't run again until the next tick, so no locks are needed.
+- To change it, a Station emits a request, such as `DamageEnemy{id, amount}`, which the owner applies in its own tick.
+
+**Views last one tick.** Don't keep the pointer in a member, and never emit a view with `RAIL_WRITE_DEFER`: by the
+next tick the owner may have changed or moved the data.
+
+**Refer to things by ID.** Store an ID, not a pointer to another Station's data, and look it up through the owner's view.
+A lookup that finds nothing means the thing is gone. Events about an ID (`Interacted{actor, target}`) can go to every
+Station; the one that owns that ID acts on it and the rest ignore it.
+
+**Break cycles with a deferred write.** If A reads what B writes and B reads what A writes, one of them has to use
+`RAIL_WRITE_DEFER`, so its events arrive next tick.
+
+**One Station per kind of thing, not per object.** `Doors` owns every door and `Enemies` owns every enemy. Variants
+(a locked door, a key or a potion) are data inside that Station. Stations of the same kind would write the same events
+and run one after the other anyway.
+
+**Give each writer its own event type when they should run in parallel.** Two Stations writing the same type always
+run one after the other, and Rail reports this on the first tick. A tag template keeps it short:
+
+```cpp
+template <typename Source>
+struct Draws : Rail::Event
+{
+    std::vector<DrawItem> Items;
+};
+
+struct FromDoors {};
+struct FromEnemies {};
+
+RAIL_WRITE(m_Draws, Draws<FromDoors>);   // in Doors
+RAIL_WRITE(m_Draws, Draws<FromEnemies>); // in Enemies
+```
+
 ## Logging
 
 All output goes to one callback. Use `Rail::ColoredConsoleLogCallback` or your own `void(Rail::LogType, const char*)`.
 The `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` macros take `std::format` arguments and are thread-safe.
 
-On the first tick Rail checks the ports and reports Stations that read an event nothing writes.
+On the first tick Rail checks the ports and reports Stations that read an event nothing writes, read an event a later
+Station writes, or write the same event type as another Station (which makes them run one after the other).
 
 ## Testing
 
