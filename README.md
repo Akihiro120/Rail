@@ -14,7 +14,7 @@ takes but never what it computes.
 ```cpp
 #include "Rail.h"
 
-struct Ping : Rail::Event
+struct Ping
 {
     int x = 0;
 };
@@ -25,7 +25,7 @@ class Producer : public Rail::Station
 
     void OnTick(Rail::TickContext tick) override
     {
-        m_Out.Emit(Ping{.x = 1});
+        m_Out.Emit({.x = 1});
     }
 };
 
@@ -35,7 +35,7 @@ class Doubler : public Rail::Station
 
     void OnTick(Rail::TickContext tick) override
     {
-        for (auto ping : m_Pings.Dispatch())
+        for (auto ping : m_Pings)
         {
             ping.Mutable().x *= 2;
         }
@@ -48,7 +48,7 @@ class Printer : public Rail::Station
 
     void OnTick(Rail::TickContext tick) override
     {
-        for (const Ping& ping : m_Pings.Observe())
+        for (const Ping& ping : m_Pings)
         {
             RAIL_LOG("ping {}", ping.x);
         }
@@ -245,16 +245,19 @@ An empty station costs about 7 ns per tick on one thread. For a network made onl
 
 ## Ports
 
-A Station declares one port per event type it uses. Ports are the only way to touch events.
+A Station declares one port per event type it uses. Ports are the only way to touch events. Any class that can be
+moved can be an event; it doesn't need a base class.
 
 | Port | Declare | Use |
 | --- | --- | --- |
-| Read | `RAIL_READ(name, T)` | `Observe()` yields `const T&`; `ParallelObserve(...)`; `Latest()`, `Single()`; `Any()`, `Count()` |
-| Modify | `RAIL_MODIFY(name, T)` | `Dispatch()` yields refs with `Mutable()` and `Handle()`; `ParallelDispatch(...)`; `Any()`, `Count()` |
+| Read | `RAIL_READ(name, T)` | a range of `const T&`; `ParallelObserve(...)`; `Latest()`, `Single()`; `Any()`, `Count()` |
+| Modify | `RAIL_MODIFY(name, T)` | a range of refs with `Mutable()` and `Handle()`; `ParallelDispatch(...)`; `Any()`, `Count()` |
 | Write | `RAIL_WRITE(name, T)` | `Emit(T&&)`: visible to later Stations this tick |
 | Deferred write | `RAIL_WRITE_DEFER(name, T)` | `Emit(T&&)`: visible to every Station next tick |
 | Shared write | `RAIL_WRITE_SHARED(name, T)` | `Emit(T&&)`: like a write, but other shared writers of `T` don't wait for it |
 
+Read and modify ports are ranges of their unhandled events, so they go straight into a range-`for` or a
+`std::views` pipeline (`m_In.Observe()` and `m_In.Dispatch()` do the same). `Emit({.x = 1})` builds the event in place.
 `Handle()` hides an event from every Station that runs after this one.
 
 `Latest()` returns the most recent unhandled event, or `nullptr` if there are none. `Single()` returns the only one, and
@@ -330,7 +333,7 @@ m_Bodies.Parallel(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].
 
 | Hook | When |
 | --- | --- |
-| constructor | `AddStation<T>(args...)` forwards its arguments here |
+| constructor | `AddStation<T>(args...)` forwards its arguments here, and returns the Station, or `nullptr` if it failed |
 | `OnAttach()` | once, when added; if it throws, its events are rolled back and the Station is not added |
 | `OnTick(TickContext)` | every tick while active; `tick.Tick` and `tick.DeltaTime` |
 | `OnDetach()` | once, when the Station is removed or the network is destroyed |
@@ -340,9 +343,10 @@ m_Bodies.Parallel(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].
 If `OnTick` throws, Rail logs an error, discards the events the Station emitted and handled that tick, and deactivates
 it; the rest of the network keeps running. Changes made through `Mutable()` or to a `RAIL_DATA` are not undone.
 
-`network.RemoveStation(station)` removes one Station and `network.RemoveStation<T>()` removes every Station of type
-`T`. `OnDetach` runs, the Station stops ticking, and the rest keep their order. Events it already emitted, including
-deferred ones, are still delivered. Remove Stations between ticks or from a listener, never from inside a tick.
+`network.RemoveStation(station)` removes one Station, such as the one `AddStation` returned, and
+`network.RemoveStation<T>()` removes every Station of type `T`. `OnDetach` runs, the Station stops ticking, and the
+rest keep their order. Events it already emitted, including deferred ones, are still delivered. Remove Stations between
+ticks or from a listener, never from inside a tick.
 
 ## Listeners
 
@@ -350,19 +354,21 @@ A listener gets every unhandled event of a type once all Stations have finished 
 `Tick`. It's how Stations reach the network: a Station emits an event, and the listener changes the network.
 
 ```cpp
-struct RemoveMe : Rail::Event
+struct RemoveMe
 {
     Rail::Station* Station = nullptr;
 };
 
-network.AddListener<RemoveMe>([](Rail::Network& network, const RemoveMe& request) {
+network.AddListener([](Rail::Network& network, const RemoveMe& request) {
     network.RemoveStation(request.Station);
 });
 
 // in a Station, with RAIL_WRITE(m_Remove, RemoveMe)
-m_Remove.Emit(RemoveMe{.Station = this});
+m_Remove.Emit({.Station = this});
 ```
 
+- The event type comes from the listener's second parameter. A generic lambda (`const auto&`) needs it written:
+  `AddListener<RemoveMe>(...)`.
 - Listeners can add or remove Stations, call `Exit()`, or add more listeners, which start the next tick. They can't
   call `Tick`; debug builds assert.
 - Listeners of one type run in the order they were added, once per event. Handled events are skipped, and deferred
@@ -381,7 +387,7 @@ kept in its members or a `RAIL_DATA`. Only the owner changes it, and only inside
 **Read through views, change through requests.** Other Stations never touch the owner's data directly:
 
 - To read it, the owner emits an event holding a `const` pointer to its data, such as
-  `struct PhysicsView : Rail::Event { const PhysicsWorld* World; };`. Readers are scheduled after the owner, and the
+  `struct PhysicsView { const PhysicsWorld* World; };`. Readers are scheduled after the owner, and the
   owner doesn't run again until the next tick, so no locks are needed.
 - To change it, a Station emits a request, such as `DamageEnemy{id, amount}`, which the owner applies in its own tick.
 

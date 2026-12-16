@@ -20,6 +20,7 @@ set (RAIL_TEST_SOURCES
     ProfilerTests.cpp
     RemoveStationTests.cpp
     ListenerTests.cpp
+    SyntaxTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})

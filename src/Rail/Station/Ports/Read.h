@@ -3,12 +3,14 @@
 #include "Rail/Details/ParallelGuard.h"
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/Event.h"
+#include "Rail/Event/EventIterator.h"
 #include "Rail/Station/Station.h"
 #include "Rail/Threading/ParallelFor.h"
 #include <concepts>
 #include <exception>
 #include <mutex>
 #include <ranges>
+#include <span>
 #include <utility>
 
 namespace Rail
@@ -123,6 +125,23 @@ namespace Rail
             {
                 std::rethrow_exception(state.Exceptions);
             }
+        }
+
+        // the port is a range of its unhandled events: for (const T& event : m_In)
+        EventIterator<T, false> begin() const
+        {
+            RAIL_ASSERT(p_Station->m_EventStore, "begin called before OnAttach?");
+
+            std::span<EventSlot<T>> slots = m_Batch->GetCurrentSlots();
+            return EventIterator<T, false>(slots.data(), slots.data() + slots.size());
+        }
+
+        EventIterator<T, false> end() const
+        {
+            RAIL_ASSERT(p_Station->m_EventStore, "end called before OnAttach?");
+
+            std::span<EventSlot<T>> slots = m_Batch->GetCurrentSlots();
+            return EventIterator<T, false>(slots.data() + slots.size(), slots.data() + slots.size());
         }
 
         // the most recent unhandled event, or nullptr if there are none

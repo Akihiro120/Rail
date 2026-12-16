@@ -14,6 +14,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 #include <vector>
@@ -26,6 +27,41 @@ namespace Rail
         std::vector<std::size_t> MainThreadedStages;
     };
 
+    class Network;
+
+    namespace Detail
+    {
+        // the event type a listener takes, read from its call signature; it has no Type for generic lambdas
+        template <typename Fn>
+        struct ListenerEvent
+        {
+        };
+
+        template <typename Fn>
+            requires requires { &Fn::operator(); }
+        struct ListenerEvent<Fn> : ListenerEvent<decltype(&Fn::operator())>
+        {
+        };
+
+        template <typename Class, typename Return, typename T>
+        struct ListenerEvent<Return (Class::*)(Network&, const T&) const>
+        {
+            using Type = T;
+        };
+
+        template <typename Class, typename Return, typename T>
+        struct ListenerEvent<Return (Class::*)(Network&, const T&)>
+        {
+            using Type = T;
+        };
+
+        template <typename Return, typename T>
+        struct ListenerEvent<Return (*)(Network&, const T&)>
+        {
+            using Type = T;
+        };
+    }
+
     class Network
     {
         friend class Task;
@@ -37,9 +73,10 @@ namespace Rail
         void Tick(double dt);
         // void CreateRailing(std::function<void(NetworkRailing&)> railingFn);
 
+        // returns the added station, or nullptr if its constructor or OnAttach threw
         template <Concept::IsStation T, typename... Args>
             requires std::constructible_from<T, Args...>
-        void AddStation(Args&&... args)
+        T* AddStation(Args&&... args)
         {
             // ensure the station made is a newly added one
             std::unique_ptr<Station> station;
@@ -74,21 +111,25 @@ namespace Rail
                     station->RollbackChanges();
                     RAIL_ERROR("{}", e.what());
 
-                    return;
+                    return nullptr;
                 }
 
                 // add station to railing, from now on its shared writes sort by where it was added. a counter rather
                 // than the station's position, so it keeps growing when stations are removed
                 station->m_Order = ++m_LastOrder;
+                T* added = static_cast<T*>(station.get());
                 m_Stations.push_back(std::move(station));
                 RAIL_INFO("Station has been added");
 
                 m_StagesDirty = true;
+                return added;
             }
             catch (std::exception& e)
             {
                 RAIL_ERROR("{}", e.what());
             }
+
+            return nullptr;
         }
 
         // OnDetach runs, and the station stops ticking. call it between ticks or from a listener, not from a station
@@ -129,6 +170,15 @@ namespace Rail
             }
 
             static_cast<Listeners<T>*>(it->second)->Functions.push_back(std::move(fn));
+        }
+
+        // the same, with the event type taken from the listener: AddListener([](Network&, const T&) { ... })
+        template <typename Fn>
+            requires requires { typename Detail::ListenerEvent<std::decay_t<Fn>>::Type; }
+        void AddListener(Fn&& fn)
+        {
+            using T = typename Detail::ListenerEvent<std::decay_t<Fn>>::Type;
+            AddListener<T>(std::function<void(Network&, const T&)>(std::forward<Fn>(fn)));
         }
 
         bool IsRunning() const;

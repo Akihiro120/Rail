@@ -4,6 +4,7 @@
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/Event.h"
 #include "Rail/Event/EventBatch.h"
+#include "Rail/Event/EventIterator.h"
 #include "Rail/Event/EventRef.h"
 #include "Rail/Station/Station.h"
 #include "Rail/Threading/ParallelFor.h"
@@ -11,6 +12,7 @@
 #include <concepts>
 #include <exception>
 #include <ranges>
+#include <span>
 
 namespace Rail
 {
@@ -45,6 +47,23 @@ namespace Rail
                                                   return EventRef<T>(e);
                                               }
                                           );
+        }
+
+        // the port is a range of its unhandled events: for (auto event : m_In), each an EventRef<T>
+        EventIterator<T, true> begin()
+        {
+            RAIL_ASSERT(p_Station->m_EventStore, "begin called before OnAttach?");
+
+            std::span<EventSlot<T>> slots = m_Batch->GetCurrentSlots();
+            return EventIterator<T, true>(slots.data(), slots.data() + slots.size());
+        }
+
+        EventIterator<T, true> end()
+        {
+            RAIL_ASSERT(p_Station->m_EventStore, "end called before OnAttach?");
+
+            std::span<EventSlot<T>> slots = m_Batch->GetCurrentSlots();
+            return EventIterator<T, true>(slots.data() + slots.size(), slots.data() + slots.size());
         }
 
         template <typename Func>
