@@ -387,6 +387,23 @@ The `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` macros take `std::format`
 On the first tick Rail checks the ports and reports Stations that read an event nothing writes, read an event a later
 Station writes, or write the same event type as another Station (which makes them run one after the other).
 
+## Profiling
+
+`network.SetProfilerHooks(onBegin, onEnd)` calls `onBegin` and `onEnd` with a Station's name, on the thread that runs
+it, right before and after its `OnTick`, so each Station can be timed or shown in a profiler such as Tracy. Set them
+before ticking; they must not throw.
+
+`network.DumpGraph()` returns the order Stations run in as a Mermaid flowchart. An arrow means the second Station waits
+for the first, labelled with the event types that cause it, so it shows why two Stations don't run at the same time.
+
+```cpp
+std::cout << network.DumpGraph();
+// flowchart LR
+//     s0["Window (#0, main thread)"]
+//     s1["Player (#1)"]
+//     s0 -->|"InputState"| s1
+```
+
 ## Testing
 
 Besides the unit tests, `test/FuzzTests.cpp` builds random networks that use every feature (reading, modifying,

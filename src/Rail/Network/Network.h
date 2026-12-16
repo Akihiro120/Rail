@@ -7,8 +7,11 @@
 #include <atomic>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Rail
@@ -86,6 +89,14 @@ namespace Rail
         void Exit();
         void SetNumberOfWorkers(std::size_t num);
 
+        // called with the station's name on the thread that runs it, right before and after its OnTick. set them
+        // before ticking; they must not throw
+        using StationHook = std::function<void(std::string_view station)>;
+        void SetProfilerHooks(StationHook onBegin, StationHook onEnd);
+
+        // the dependency graph as a Mermaid flowchart, each edge labelled with the event types that caused it
+        std::string DumpGraph();
+
     private:
         static void RunStation(void* ctx, std::size_t index)
         {
@@ -103,6 +114,12 @@ namespace Rail
                 {
                     tick.m_ThreadPool = &network->m_ThreadPool;
                 }
+
+                if (network->m_OnStationBegin)
+                {
+                    network->m_OnStationBegin(station->GetName());
+                }
+
                 station->OnTick(tick);
                 station->CommitChanges();
             }
@@ -117,6 +134,11 @@ namespace Rail
                 RAIL_LOG("Error caught at {}, deactivating station", station->GetName());
                 station->RollbackChanges();
                 station->Deactivate();
+            }
+
+            if (network->m_OnStationEnd)
+            {
+                network->m_OnStationEnd(station->GetName());
             }
         }
 
@@ -229,6 +251,9 @@ namespace Rail
 
         std::vector<Job> m_Jobs;
         ThreadPool m_ThreadPool;
+
+        StationHook m_OnStationBegin;
+        StationHook m_OnStationEnd;
 
         // only one network can exist at a time
         inline static std::atomic<bool> s_Exists{false};

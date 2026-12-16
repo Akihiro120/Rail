@@ -1,6 +1,8 @@
 #include "Network.h"
 #include "NetworkEvents.h"
 #include "Rail/Station/Station.h"
+#include <algorithm>
+#include <format>
 #include <ranges>
 #include <typeindex>
 
@@ -414,5 +416,83 @@ namespace Rail
     void Network::SetNumberOfWorkers(std::size_t num)
     {
         m_ThreadPool.CreateThreads(num);
+    }
+
+    void Network::SetProfilerHooks(StationHook onBegin, StationHook onEnd)
+    {
+        m_OnStationBegin = std::move(onBegin);
+        m_OnStationEnd = std::move(onEnd);
+    }
+
+    std::string Network::DumpGraph()
+    {
+        // the graph is otherwise only built on the next tick, which still rebuilds it
+        if (m_StagesDirty)
+        {
+            BuildGraph();
+        }
+
+        // mermaid reads some characters in labels as markup, so write them as entity codes
+        auto escape = [](std::string_view text)
+        {
+            std::string out;
+            for (char c : text)
+            {
+                switch (c)
+                {
+                case '"':
+                    out += "#34;";
+                    break;
+                case '<':
+                    out += "#60;";
+                    break;
+                case '>':
+                    out += "#62;";
+                    break;
+                default:
+                    out += c;
+                }
+            }
+            return out;
+        };
+
+        std::string graph = "flowchart LR\n";
+        for (std::size_t i = 0; i < m_Stations.size(); i++)
+        {
+            const Station& station = *m_Stations[i];
+            graph += std::format(
+                "    s{}[\"{} (#{}{})\"]\n",
+                i,
+                escape(station.GetName()),
+                i,
+                station.m_MainThreaded ? ", main thread" : ""
+            );
+        }
+
+        for (std::size_t j = 0; j < m_Stations.size(); j++)
+        {
+            for (std::size_t i : m_Dependents[j])
+            {
+                // the event types the two stations conflict on, in the order the later station declared them
+                std::string reason;
+                std::vector<std::type_index> listed;
+                for (const PortBase* port : m_Stations[i]->m_Ports)
+                {
+                    AccessMap single{{port->EventType, m_Stations[i]->m_AccessMap.at(port->EventType)}};
+                    if (!Conflicts(single, m_Stations[j]->m_AccessMap) || std::ranges::contains(listed, port->EventType))
+                    {
+                        continue;
+                    }
+
+                    listed.push_back(port->EventType);
+                    reason += reason.empty() ? "" : ", ";
+                    reason += port->EventName;
+                }
+
+                graph += std::format("    s{} -->|\"{}\"| s{}\n", j, escape(reason), i);
+            }
+        }
+
+        return graph;
     }
 }
