@@ -118,6 +118,13 @@ namespace Rail
             staged.clear();
         }
 
+        // swaps the current events into `into`, for the network's listeners. the batch is left with none
+        void TakeCurrent(std::vector<EventSlot<T>>& into)
+        {
+            into.clear();
+            std::swap(into, m_CurrentEvents);
+        }
+
         virtual void Rollback() override
         {
             for (EventSlot<T>& event : m_CurrentEvents)

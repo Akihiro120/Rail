@@ -14,6 +14,8 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <typeindex>
+#include <unordered_map>
 #include <vector>
 
 namespace Rail
@@ -89,7 +91,7 @@ namespace Rail
             }
         }
 
-        // OnDetach runs, and the station stops ticking. call it between ticks, not from a station
+        // OnDetach runs, and the station stops ticking. call it between ticks or from a listener, not from a station
         void RemoveStation(Station* station);
 
         // removes every station of type T
@@ -111,6 +113,24 @@ namespace Rail
             }
         }
 
+        // calls fn for every unhandled T at the end of each tick, once every station has run, on the thread that calls
+        // Tick. this is how stations reach the network: they emit an event, and the listener can add or remove
+        // stations, exit, and so on. listeners run in the order they were added
+        template <Concept::IsEvent T>
+        void AddListener(std::function<void(Network&, const T&)> fn)
+        {
+            auto it = m_ListenerTypes.find(typeid(T));
+            if (it == m_ListenerTypes.end())
+            {
+                auto listeners = std::make_unique<Listeners<T>>();
+                listeners->Batch = &m_EventStore.GetOrCreateBatch<T>();
+                it = m_ListenerTypes.emplace(typeid(T), listeners.get()).first;
+                m_Listeners.push_back(std::move(listeners));
+            }
+
+            static_cast<Listeners<T>*>(it->second)->Functions.push_back(std::move(fn));
+        }
+
         bool IsRunning() const;
         void Exit();
         void SetNumberOfWorkers(std::size_t num);
@@ -124,6 +144,58 @@ namespace Rail
         std::string DumpGraph();
 
     private:
+        // the listeners of every type, type erased so the network can hold them together
+        struct ListenersBase
+        {
+            virtual ~ListenersBase() = default;
+
+            // takes this tick's events before they are cleared
+            virtual void Take() = 0;
+            virtual void Run(Network& network) = 0;
+        };
+
+        template <Concept::IsEvent T>
+        struct Listeners : ListenersBase
+        {
+            EventBatch<T>* Batch = nullptr;
+            std::vector<std::function<void(Network&, const T&)>> Functions;
+            std::vector<EventSlot<T>> Taken;
+
+            void Take() override
+            {
+                Batch->TakeCurrent(Taken);
+            }
+
+            void Run(Network& network) override
+            {
+                // listeners added while these run start next tick
+                std::size_t count = Functions.size();
+                for (const EventSlot<T>& slot : Taken)
+                {
+                    if (slot.Handled)
+                    {
+                        continue;
+                    }
+
+                    for (std::size_t i = 0; i < count; i++)
+                    {
+                        try
+                        {
+                            Functions[i](network, slot.Event);
+                        }
+                        catch (std::exception& e)
+                        {
+                            RAIL_ERROR("A listener for {} threw: {}", Detail::TypeName<T>(), e.what());
+                        }
+                    }
+                }
+
+                Taken.clear();
+            }
+        };
+
+        void RunListeners();
+
         static void RunStation(void* ctx, std::size_t index)
         {
             Network* network = static_cast<Network*>(ctx);
@@ -281,8 +353,12 @@ namespace Rail
         StationHook m_OnStationBegin;
         StationHook m_OnStationEnd;
 
-        // stations can't be removed while they run
+        std::vector<std::unique_ptr<ListenersBase>> m_Listeners;
+        std::unordered_map<std::type_index, ListenersBase*> m_ListenerTypes;
+
+        // stations can't be removed while they run, and a listener can't tick
         bool m_Ticking = false;
+        bool m_RunningListeners = false;
         std::uint32_t m_LastOrder = 0;
 
         // only one network can exist at a time

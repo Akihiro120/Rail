@@ -44,6 +44,7 @@ namespace Rail
 
     void Network::Tick(double dt)
     {
+        RAIL_ASSERT(!m_RunningListeners, "Tick called from a listener");
         m_Ticking = true;
 
         // set the tick
@@ -140,15 +141,38 @@ namespace Rail
 
         TickNetwork();
 
+        // listeners take their events before they are cleared, and run after, so stations they add commit their
+        // OnAttach events for the next tick like any station added between ticks
+        for (auto& listeners : m_Listeners)
+        {
+            listeners->Take();
+        }
+
         // clear events
         m_EventStore.Clear();
         m_Tick.Tick += 1;
         m_Ticking = false;
+
+        RunListeners();
+    }
+
+    void Network::RunListeners()
+    {
+        m_RunningListeners = true;
+
+        // types first listened to while these run start next tick
+        std::size_t count = m_Listeners.size();
+        for (std::size_t i = 0; i < count; i++)
+        {
+            m_Listeners[i]->Run(*this);
+        }
+
+        m_RunningListeners = false;
     }
 
     void Network::RemoveStation(Station* station)
     {
-        RAIL_ASSERT(!m_Ticking, "RemoveStation called during a tick; call it between ticks");
+        RAIL_ASSERT(!m_Ticking, "RemoveStation called during a tick; call it between ticks or from a listener");
 
         auto it = std::ranges::find_if(m_Stations, [station](auto& added) { return added.get() == station; });
         if (it == m_Stations.end())
@@ -283,8 +307,8 @@ namespace Rail
                         continue;
                     }
 
-                    // check that some other station reads or modifies what this station writes
-                    bool read = false;
+                    // check that some other station, or a listener, reads or modifies what this station writes
+                    bool read = m_ListenerTypes.contains(port.EventType);
                     for (int j = 0; j < m_Stations.size(); j++)
                     {
                         if (i == j)

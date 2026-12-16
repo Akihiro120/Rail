@@ -342,7 +342,34 @@ it; the rest of the network keeps running. Changes made through `Mutable()` or t
 
 `network.RemoveStation(station)` removes one Station and `network.RemoveStation<T>()` removes every Station of type
 `T`. `OnDetach` runs, the Station stops ticking, and the rest keep their order. Events it already emitted, including
-deferred ones, are still delivered. Remove Stations between ticks, never from inside a tick.
+deferred ones, are still delivered. Remove Stations between ticks or from a listener, never from inside a tick.
+
+## Listeners
+
+A listener gets every unhandled event of a type once all Stations have finished the tick, on the thread that calls
+`Tick`. It's how Stations reach the network: a Station emits an event, and the listener changes the network.
+
+```cpp
+struct RemoveMe : Rail::Event
+{
+    Rail::Station* Station = nullptr;
+};
+
+network.AddListener<RemoveMe>([](Rail::Network& network, const RemoveMe& request) {
+    network.RemoveStation(request.Station);
+});
+
+// in a Station, with RAIL_WRITE(m_Remove, RemoveMe)
+m_Remove.Emit(RemoveMe{.Station = this});
+```
+
+- Listeners can add or remove Stations, call `Exit()`, or add more listeners, which start the next tick. They can't
+  call `Tick`; debug builds assert.
+- Listeners of one type run in the order they were added, once per event. Handled events are skipped, and deferred
+  events reach listeners on the tick they arrive.
+- Stations added by a listener emit their `OnAttach` events for the next tick, like any Station added between ticks.
+- A type with a listener counts as read, so writing it isn't reported as unread.
+- If a listener throws, Rail logs an error and carries on with the next one.
 
 ## Patterns
 
