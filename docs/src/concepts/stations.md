@@ -1,0 +1,95 @@
+# Stations
+
+A Station is one system of your program: input, physics, enemies, audio, a render pass. It derives from
+`Rail::Station`, declares ports, and overrides the hooks it needs.
+
+```cpp
+class Enemies : public Rail::Station
+{
+public:
+    explicit Enemies(int startCount) : m_StartCount(startCount) {}
+
+private:
+    RAIL_READ(m_Player, PlayerState);
+    RAIL_WRITE(m_Killed, EnemyKilled);
+    RAIL_DATA(m_Enemies, Enemy);
+
+    int m_StartCount;
+
+    void OnAttach() override
+    {
+        for (int i = 0; i < m_StartCount; ++i)
+        {
+            m_Enemies.Add(Enemy{});
+        }
+    }
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        // move, fight, emit kills
+    }
+
+    void OnDetach() override
+    {
+        // save, free resources
+    }
+};
+```
+
+## Adding
+
+```cpp
+Enemies* enemies = network.AddStation<Enemies>(50); // arguments go to the constructor
+```
+
+`AddStation` returns the Station, or `nullptr` if its constructor or `OnAttach` threw. You can add Stations before the
+first tick or between ticks.
+
+## Hooks
+
+| Hook | When |
+| --- | --- |
+| constructor | when added; ports can be declared but not used yet |
+| `OnAttach()` | once, right after it's added; it can already emit events, which arrive in the next tick |
+| `OnTick(Rail::TickContext tick)` | every tick while the Station is active |
+| `OnDetach()` | once, when the Station is removed or the network is destroyed |
+
+`tick.Tick` is the tick number, starting at 0, and `tick.DeltaTime` is the time passed to `Network::Tick`.
+
+## Active or not
+
+`Activate()`, `Deactivate()` and `Toggle()` switch a Station on and off, and `IsActive()` tells you which it is. An
+inactive Station keeps its data and its place in the order, but doesn't tick. A Station that throws from `OnTick` is
+deactivated for you; see [Lifecycle and errors](../guides/lifecycle.md).
+
+## Running on the main thread
+
+Some code must run on the thread that calls `Tick`: window systems, OpenGL contexts, some platform APIs. Mark those
+Stations:
+
+```cpp
+class Window : public Rail::Station
+{
+    RAIL_MAIN_THREADED();
+    // ...
+};
+```
+
+They still follow the same ordering rules; Rail just runs them on the calling thread while other Stations run on the
+pool.
+
+## What a Station may touch
+
+During `OnTick` a Station may freely use:
+
+- its own members and its `RAIL_DATA`;
+- its ports;
+- anything that's safe to share between threads (atomics, thread-safe services).
+
+It must not touch another Station's members directly. Rail can only order Stations by what their ports say, so data
+shared behind its back is a data race. [Patterns](../design/patterns.md) shows how to share data the safe way.
+
+## How many Stations
+
+Make a Station **per kind of thing**, not per object: one `Enemies` Station owns every enemy, one `Doors` Station every
+door. A typical game ends up with 20 to 60 Stations. An idle Station costs about 7 ns per tick.

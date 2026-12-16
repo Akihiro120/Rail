@@ -1,0 +1,120 @@
+# API reference
+
+Everything is in the `Rail` namespace, and `#include "Rail.h"` brings it all in.
+
+## `Rail::Network`
+
+| Member | Does |
+| --- | --- |
+| `T* AddStation<T>(args...)` | constructs `T` with `args`, runs `OnAttach`, and returns it; `nullptr` if either threw |
+| `void RemoveStation(Station* station)` | runs `OnDetach` and removes it; between ticks or from a listener only |
+| `void RemoveStation<T>()` | removes every Station of type `T` |
+| `void Tick(double dt)` | runs every active Station once; `dt` becomes `tick.DeltaTime` |
+| `bool IsRunning() const` | `false` once `Exit()` is called or an unhandled `NetworkEvents::Exit` was emitted |
+| `void Exit()` | makes `IsRunning()` return `false` |
+| `void SetNumberOfWorkers(std::size_t n)` | threads in total, counting the caller; once, before the first tick |
+| `void AddListener(fn)` | calls `fn(Network&, const T&)` for every unhandled `T` after each tick; `T` comes from `fn` |
+| `void AddListener<T>(fn)` | the same, with `T` written out (needed for generic lambdas) |
+| `void SetProfilerHooks(onBegin, onEnd)` | called with each Station's name around its `OnTick`, on its thread |
+| `std::string DumpGraph()` | the schedule as a Mermaid flowchart, with the event types behind each dependency |
+| `void EnableDefaultCallbacks()` | sets the log callback to `ColoredConsoleLogCallback` |
+
+Only one `Network` can exist at a time.
+
+## `Rail::Station`
+
+| Member | Does |
+| --- | --- |
+| `virtual void OnAttach()` | once, after the Station is added |
+| `virtual void OnTick(TickContext tick)` | every tick while active |
+| `virtual void OnDetach()` | once, when removed or when the network is destroyed |
+| `void Activate()`, `Deactivate()`, `Toggle()` | switch ticking on and off |
+| `bool IsActive() const` | whether it ticks |
+| `std::string_view GetName() const` | the Station's type name |
+| `RAIL_MAIN_THREADED()` | inside the class: always run on the thread that calls `Tick` |
+
+## `Rail::TickContext`
+
+| Member | |
+| --- | --- |
+| `std::uint64_t Tick` | the tick number, from 0 |
+| `double DeltaTime` | the value passed to `Network::Tick` |
+
+## Ports
+
+| Macro | Class |
+| --- | --- |
+| `RAIL_READ(name, T)` | `Rail::Read<T> name{this}` |
+| `RAIL_MODIFY(name, T)` | `Rail::Modify<T> name{this}` |
+| `RAIL_WRITE(name, T)` | `Rail::Write<T> name{this}` |
+| `RAIL_WRITE_DEFER(name, T)` | `Rail::WriteDefer<T> name{this}` |
+| `RAIL_WRITE_SHARED(name, T)` | `Rail::WriteShared<T> name{this}` |
+| `RAIL_DATA(name, T)` | `Rail::Data<T> name` |
+
+### `Read<T>`
+
+| Member | Does |
+| --- | --- |
+| `begin()`, `end()` | the unhandled events as `const T&`, for range-`for` and `std::views` |
+| `Observe()` | the same range |
+| `ParallelObserve(tick, chunkSize, fn)` | calls `fn(const T&)` or `fn(const T&, std::size_t chunk)` on the pool |
+| `const T* Latest()` | the newest unhandled event, or `nullptr` |
+| `const T& Single()` | the only unhandled event; asserts in debug builds that there's exactly one |
+| `bool Any()` | whether there's at least one unhandled event |
+| `std::size_t Count()` | how many unhandled events there are |
+| `const T& operator[](i)` | the `i`th unhandled event |
+
+### `Modify<T>`
+
+| Member | Does |
+| --- | --- |
+| `begin()`, `end()` | the unhandled events as `EventRef<T>` |
+| `Dispatch()` | the same range |
+| `ParallelDispatch(tick, chunkSize, fn)` | calls `fn(EventRef<T>)` or `fn(EventRef<T>, std::size_t chunk)` on the pool |
+| `bool Any()`, `std::size_t Count()` | as for `Read` |
+
+### `EventRef<T>`
+
+| Member | Does |
+| --- | --- |
+| `*ref`, `ref->`, `const T&` conversion | read the event |
+| `T& Mutable()` | change the event |
+| `void Handle()` | hide it from every later Station when this one finishes |
+
+### `Write<T>`, `WriteDefer<T>`, `WriteShared<T>`
+
+| Member | Does |
+| --- | --- |
+| `void Emit(T&& event)` | `Write`: seen by later Stations this tick. `WriteDefer`: by every Station next tick. `WriteShared`: like `Write`, alongside other shared writers |
+
+### `Data<T>`
+
+| Member | Does |
+| --- | --- |
+| `Add(T&&)`, `Emplace(args...)` | append an element |
+| `Remove(i)`, `RemoveIf(pred)`, `Clear()` | remove elements |
+| `Reserve(n)`, `Size()`, `Empty()` | capacity and size |
+| `operator[](i)`, `begin()`, `end()` | access |
+| `Parallel(tick, chunkSize, fn)` | calls `fn(T&)` or `fn(T&, std::size_t chunk)` on the pool |
+
+## Events
+
+| Name | |
+| --- | --- |
+| `Rail::Concept::IsEvent<T>` | true for any class that can be moved |
+| `Rail::NetworkEvents::Exit` | emit it to stop the network after this tick |
+
+## Constants
+
+| Name | |
+| --- | --- |
+| `Rail::MaxChunks` | the most chunks a parallel loop uses (64); chunk indexes are below it |
+
+## Logging
+
+| Name | |
+| --- | --- |
+| `Rail::SetLogCallback(fn)` | sets the program-wide callback, `void(Rail::LogType, const char*)` |
+| `Rail::ColoredConsoleLogCallback` | a ready-made callback that prints in color |
+| `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` | log with `std::format` arguments, from any thread |
+| `Rail::LogType` | `Log`, `Info`, `Warn`, `Fatal`, `Validation`, `Error` |

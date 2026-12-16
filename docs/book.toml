@@ -1,0 +1,13 @@
+[book]
+title = "Rail"
+description = "A C++23 framework that runs a program's systems in parallel from the events they read and write"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "/Rail/"
+git-repository-url = "https://github.com/Akihiro120/Rail"
+edit-url-template = "https://github.com/Akihiro120/Rail/edit/main/docs/{path}"
