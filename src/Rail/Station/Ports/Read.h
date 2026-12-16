@@ -152,9 +152,12 @@ namespace Rail
             return m_Batch->Count();
         }
 
+        // the index-th unhandled event, so it matches Count()
         const T& operator[](std::size_t index) const
         {
-            return m_Batch[index];
+            RAIL_ASSERT(p_Station->m_EventStore, "operator[] called before OnAttach?");
+
+            return std::as_const(*m_Batch)[index];
         }
 
     private:

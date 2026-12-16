@@ -1,4 +1,5 @@
 #pragma once
+#include "Rail/Logging.h"
 #include <algorithm>
 #include <iterator>
 #include <ranges>
@@ -133,14 +134,17 @@ namespace Rail
             return m_CurrentEvents | std::views::filter(IsUnhandled);
         }
 
+        // the index-th unhandled event, so it matches Count()
         T& operator[](std::size_t index)
         {
-            return m_CurrentEvents[index];
+            RAIL_ASSERT(index < Count(), "Event index {} is out of range, there are {}", index, Count());
+            return std::ranges::next(Unhandled().begin(), index)->Event;
         }
 
         const T& operator[](std::size_t index) const
         {
-            return m_CurrentEvents[index];
+            RAIL_ASSERT(index < Count(), "Event index {} is out of range, there are {}", index, Count());
+            return std::ranges::next(Unhandled().begin(), index)->Event;
         }
 
     private:

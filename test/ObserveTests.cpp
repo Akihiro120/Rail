@@ -247,6 +247,21 @@ namespace
         }
     };
 
+    // records every ping by index
+    class IndexRecorder : public Rail::Station
+    {
+    public:
+        Rail::Read<Ping> m_PingIn{this};
+
+        void OnTick(Rail::TickContext) override
+        {
+            for (std::size_t i = 0; i < m_PingIn.Count(); i++)
+            {
+                Observed::First.push_back(m_PingIn[i].x);
+            }
+        }
+    };
+
     // compile-time checks on what Observe hands out; Observe is protected, so check from a station
     class TypeProbe : public Rail::Station
     {
@@ -462,6 +477,16 @@ TEST_F(ObserveTest, SingleIsTheOnlyEvent)
     network.Tick(0.0);
     network.Tick(0.0);
     EXPECT_EQ(Observed::First, (std::vector<int>{7, 7}));
+}
+
+TEST_F(ObserveTest, IndexMatchesObserve)
+{
+    network.AddStation<Producer>();
+    network.AddStation<EvenHandler>();
+    network.AddStation<IndexRecorder>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Observed::First, (std::vector<int>{1, 3}));
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG)

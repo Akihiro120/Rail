@@ -2,6 +2,8 @@
 #include "Rail/Event/EventRef.h"
 #include "Rail/Event/EventStore.h"
 #include "TestHelpers.h"
+#include <cstdio>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <type_traits>
 #include <vector>
@@ -247,6 +249,37 @@ TEST(EventBatch, ConstBatchCanBeQueried)
     EXPECT_EQ(Values(view), (std::vector<int>{1}));
 }
 
+TEST(EventBatch, IndexSkipsHandledEvents)
+{
+    Rail::EventBatch<Ping> batch;
+    for (int x = 0; x < 4; ++x)
+    {
+        batch.Stage(Ping{.x = x});
+    }
+    batch.Commit();
+
+    HandleWhere(batch, 0);
+    HandleWhere(batch, 2);
+    batch.Commit();
+
+    // indexes count only unhandled events, the same as Count()
+    EXPECT_EQ(batch[0].x, 1);
+    EXPECT_EQ(batch[1].x, 3);
+
+    const Rail::EventBatch<Ping>& view = batch;
+    EXPECT_EQ(view[batch.Count() - 1].x, 3);
+}
+
+TEST(EventBatch, IndexRefersToStoredEvents)
+{
+    Rail::EventBatch<Ping> batch;
+    batch.Stage(Ping{.x = 1});
+    batch.Commit();
+
+    batch[0].x = 5;
+    EXPECT_EQ(Values(batch), (std::vector<int>{5}));
+}
+
 // ---- ownership ----
 
 TEST(EventBatch, SupportsMoveOnlyEvents)
@@ -345,3 +378,29 @@ TEST(EventStore, ClearEndsTheTickForEveryBatch)
     EXPECT_EQ(Values(pings), (std::vector<int>{2}));
     EXPECT_EQ(pongs.Count(), 0u);
 }
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG)
+
+TEST(EventBatchDeathTest, IndexOutOfRangeExits)
+{
+    EXPECT_EXIT(
+        {
+            // route log messages to stderr so the death test can match them
+            Rail::Internal::SetLogCallback(
+                [](Rail::LogType, const char* msg)
+                {
+                    std::fprintf(stderr, "%s\n", msg);
+                }
+            );
+
+            Rail::EventBatch<Ping> batch;
+            batch.Stage(Ping{.x = 1});
+            batch.Commit();
+            (void)batch[1];
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE),
+        "out of range"
+    );
+}
+
+#endif
