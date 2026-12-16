@@ -18,6 +18,7 @@ set (RAIL_TEST_SOURCES
     WriteSharedTests.cpp
     ChunkIndexTests.cpp
     ProfilerTests.cpp
+    RemoveStationTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})

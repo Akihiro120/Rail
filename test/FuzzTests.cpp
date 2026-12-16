@@ -5,7 +5,7 @@
 //
 // Each network mixes everything a station can do: reading, modifying, handling, writing, share-writing and deferring
 // events, parallel loops over events and over RAIL_DATA, main-threaded stations, stations that throw and get deactivated, stations
-// toggled between ticks and stations added while the network is running.
+// toggled between ticks and stations added or removed while the network is running.
 //
 // Environment variables, for longer runs than the default:
 //   RAIL_FUZZ_ITERATIONS  random networks to try (default 200)
@@ -137,6 +137,7 @@ namespace
         {
             Toggle,
             Add,
+            Remove,
         };
 
         int Tick = 0; // happens before this tick
@@ -227,6 +228,12 @@ namespace
                     Action{.Tick = tick, .What = Action::Kind::Toggle, .Station = rng() % script.StationCount}
                 );
             }
+            if (rng() % 100 < 4)
+            {
+                script.Actions.push_back(
+                    Action{.Tick = tick, .What = Action::Kind::Remove, .Station = rng() % script.StationCount}
+                );
+            }
             if (rng() % 100 < 5 && script.StationCount < 40)
             {
                 script.Actions.push_back(Action{
@@ -268,7 +275,16 @@ namespace
 
         void Toggle(std::size_t station)
         {
-            m_Stations[station].Out.Active = !m_Stations[station].Out.Active;
+            if (!m_Stations[station].Removed)
+            {
+                m_Stations[station].Out.Active = !m_Stations[station].Out.Active;
+            }
+        }
+
+        // a removed station stops running and keeps what it had; the rest keep their order
+        void Remove(std::size_t station)
+        {
+            m_Stations[station].Removed = true;
         }
 
         void Tick(std::uint64_t tick)
@@ -276,7 +292,7 @@ namespace
             // stations run one at a time, in the order they were added
             for (Entry& station : m_Stations)
             {
-                if (station.Out.Active)
+                if (station.Out.Active && !station.Removed)
                 {
                     Run(station, tick);
                 }
@@ -317,6 +333,7 @@ namespace
             StationPlan Plan;
             Outcome Out;
             std::vector<std::uint64_t> Data;
+            bool Removed = false;
         };
 
         void Run(Entry& station, std::uint64_t tick)
@@ -413,6 +430,10 @@ namespace
                 if (action.What == Action::Kind::Add)
                 {
                     model.Add(action.Plan);
+                }
+                else if (action.What == Action::Kind::Remove)
+                {
+                    model.Remove(action.Station);
                 }
                 else
                 {
@@ -665,6 +686,7 @@ namespace
         std::deque<Outcome> outcomes;
         std::vector<Rail::Station*> registry;
         std::vector<bool> active;
+        std::vector<int> removedActive; // -1 while a station is in the network, else whether it was active
         {
             Rail::Network network;
             network.SetNumberOfWorkers(threads);
@@ -679,21 +701,34 @@ namespace
                 for (; next < script.Actions.size() && script.Actions[next].Tick == tick; next++)
                 {
                     const Action& action = script.Actions[next];
+                    removedActive.resize(registry.size(), -1);
+                    Rail::Station* station = action.What == Action::Kind::Add ? nullptr : registry[action.Station];
                     if (action.What == Action::Kind::Add)
                     {
                         AddToNetwork(network, action.Plan, outcomes, registry);
                     }
+                    else if (station == nullptr)
+                    {
+                        // already removed
+                    }
+                    else if (action.What == Action::Kind::Remove)
+                    {
+                        removedActive[action.Station] = station->IsActive();
+                        network.RemoveStation(station);
+                        registry[action.Station] = nullptr;
+                    }
                     else
                     {
-                        registry[action.Station]->Toggle();
+                        station->Toggle();
                     }
                 }
                 network.Tick(0.0);
             }
 
-            for (Rail::Station* station : registry)
+            removedActive.resize(registry.size(), -1);
+            for (std::size_t i = 0; i < registry.size(); i++)
             {
-                active.push_back(station->IsActive());
+                active.push_back(registry[i] ? registry[i]->IsActive() : removedActive[i] == 1);
             }
         }
         // the network is destroyed, so every station has written its data in OnDetach

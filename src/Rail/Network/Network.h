@@ -5,11 +5,13 @@
 #include "Rail/Threading/Job.h"
 #include "Rail/Threading/ThreadPool.h"
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,8 +75,9 @@ namespace Rail
                     return;
                 }
 
-                // add station to railing, from now on its shared writes sort by where it was added
-                station->m_Order = static_cast<std::uint32_t>(m_Stations.size() + 1);
+                // add station to railing, from now on its shared writes sort by where it was added. a counter rather
+                // than the station's position, so it keeps growing when stations are removed
+                station->m_Order = ++m_LastOrder;
                 m_Stations.push_back(std::move(station));
                 RAIL_INFO("Station has been added");
 
@@ -83,6 +86,28 @@ namespace Rail
             catch (std::exception& e)
             {
                 RAIL_ERROR("{}", e.what());
+            }
+        }
+
+        // OnDetach runs, and the station stops ticking. call it between ticks, not from a station
+        void RemoveStation(Station* station);
+
+        // removes every station of type T
+        template <Concept::IsStation T>
+        void RemoveStation()
+        {
+            std::vector<Station*> matches;
+            for (auto& station : std::views::reverse(m_Stations))
+            {
+                if (station->m_Name == Detail::TypeName<T>())
+                {
+                    matches.push_back(station.get());
+                }
+            }
+
+            for (Station* station : matches)
+            {
+                RemoveStation(station);
             }
         }
 
@@ -255,6 +280,10 @@ namespace Rail
 
         StationHook m_OnStationBegin;
         StationHook m_OnStationEnd;
+
+        // stations can't be removed while they run
+        bool m_Ticking = false;
+        std::uint32_t m_LastOrder = 0;
 
         // only one network can exist at a time
         inline static std::atomic<bool> s_Exists{false};

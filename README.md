@@ -333,12 +333,16 @@ m_Bodies.Parallel(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].
 | constructor | `AddStation<T>(args...)` forwards its arguments here |
 | `OnAttach()` | once, when added; if it throws, its events are rolled back and the Station is not added |
 | `OnTick(TickContext)` | every tick while active; `tick.Tick` and `tick.DeltaTime` |
-| `OnDetach()` | once, when the network is destroyed |
+| `OnDetach()` | once, when the Station is removed or the network is destroyed |
 
 `Activate()`, `Deactivate()` and `Toggle()` control whether a Station ticks.
 
 If `OnTick` throws, Rail logs an error, discards the events the Station emitted and handled that tick, and deactivates
 it; the rest of the network keeps running. Changes made through `Mutable()` or to a `RAIL_DATA` are not undone.
+
+`network.RemoveStation(station)` removes one Station and `network.RemoveStation<T>()` removes every Station of type
+`T`. `OnDetach` runs, the Station stops ticking, and the rest keep their order. Events it already emitted, including
+deferred ones, are still delivered. Remove Stations between ticks, never from inside a tick.
 
 ## Patterns
 
@@ -406,8 +410,8 @@ std::cout << network.DumpGraph();
 
 Besides the unit tests, `test/FuzzTests.cpp` builds random networks that use every feature (reading, modifying,
 handling, writing, share-writing and deferring events, parallel loops, main-threaded Stations, Stations that throw, are
-toggled or are added mid-run) and checks them on several thread counts against a simple model that runs the same
-network one Station at a time, including the order each Station sees events in. To run it for longer:
+toggled or are added or removed mid-run) and checks them on several thread counts against a simple model that runs
+the same network one Station at a time, including the order each Station sees events in. To run it for longer:
 
 ```sh
 RAIL_FUZZ_ITERATIONS=20000 RAIL_SOAK_TICKS=200000 build/test/RailTests --gtest_filter='Fuzz.*'

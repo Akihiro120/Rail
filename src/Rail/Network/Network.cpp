@@ -44,6 +44,8 @@ namespace Rail
 
     void Network::Tick(double dt)
     {
+        m_Ticking = true;
+
         // set the tick
         m_Tick.DeltaTime = dt;
 
@@ -141,6 +143,33 @@ namespace Rail
         // clear events
         m_EventStore.Clear();
         m_Tick.Tick += 1;
+        m_Ticking = false;
+    }
+
+    void Network::RemoveStation(Station* station)
+    {
+        RAIL_ASSERT(!m_Ticking, "RemoveStation called during a tick; call it between ticks");
+
+        auto it = std::ranges::find_if(m_Stations, [station](auto& added) { return added.get() == station; });
+        if (it == m_Stations.end())
+        {
+            RAIL_WARN("RemoveStation was given a station that isn't in the network");
+            return;
+        }
+
+        try
+        {
+            (*it)->OnDetach();
+        }
+        catch (std::exception& e)
+        {
+            RAIL_ERROR("{}", e.what());
+        }
+
+        // events it already committed stay, including deferred ones for the next tick
+        RAIL_INFO("{} has been removed", (*it)->GetName());
+        m_Stations.erase(it);
+        m_StagesDirty = true;
     }
 
     bool Network::TakeMainReady(std::size_t& id)
