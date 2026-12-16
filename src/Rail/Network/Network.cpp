@@ -496,6 +496,11 @@ namespace Rail
         m_ThreadPool.CreateThreads(num);
     }
 
+    void Network::EnableDefaultCallbacks()
+    {
+        SetLogCallback(ColoredConsoleLogCallback);
+    }
+
     void Network::SetProfilerHooks(StationHook onBegin, StationHook onEnd)
     {
         m_OnStationBegin = std::move(onBegin);

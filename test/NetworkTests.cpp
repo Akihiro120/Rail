@@ -160,6 +160,28 @@ TEST_F(NetworkTest, SetLogCallbackReceivesMessages)
     EXPECT_EQ(messages.back(), "Enabled log callback");
 }
 
+TEST_F(NetworkTest, EnableDefaultCallbacksPrintsLogsToTheConsole)
+{
+    // the fixture's ~Network still logs on teardown, so put the callback back to none first
+    struct ClearCallbackOnExit
+    {
+        ~ClearCallbackOnExit()
+        {
+            Rail::Internal::SetLogCallback(nullptr);
+        }
+    } clearCallback;
+
+    network.EnableDefaultCallbacks();
+    EXPECT_EQ(Rail::Internal::s_LogCallback.load(), &Rail::ColoredConsoleLogCallback);
+
+    ::testing::internal::CaptureStdout();
+    RAIL_INFO("hello {}", 1);
+    std::string out = ::testing::internal::GetCapturedStdout();
+
+    EXPECT_NE(out.find("[INFO ]"), std::string::npos);
+    EXPECT_NE(out.find("hello 1"), std::string::npos);
+}
+
 TEST_F(NetworkTest, LoggingWithoutCallbackIsNoop)
 {
     Rail::Internal::SetLogCallback(nullptr);

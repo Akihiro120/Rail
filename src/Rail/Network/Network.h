@@ -135,6 +135,10 @@ namespace Rail
         void Exit();
         void SetNumberOfWorkers(std::size_t num);
 
+        // prints Rail's log messages to the terminal in color, through Rail::ColoredConsoleLogCallback. the log
+        // callback is shared by the whole program, so this replaces one set before
+        void EnableDefaultCallbacks();
+
         // called with the station's name on the thread that runs it, right before and after its OnTick. set them
         // before ticking; they must not throw
         using StationHook = std::function<void(std::string_view station)>;

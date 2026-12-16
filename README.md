@@ -411,6 +411,9 @@ RAIL_READ(m_Draws, Draws);         // in the renderer, which sees every Station'
 ## Logging
 
 All output goes to one callback. Use `Rail::ColoredConsoleLogCallback` or your own `void(Rail::LogType, const char*)`.
+`network.EnableDefaultCallbacks()` sets it to `Rail::ColoredConsoleLogCallback` in one call. The callback is shared by
+the whole program, so this replaces one set before, and messages logged before it's set (such as the network's own
+startup messages) aren't printed.
 The `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` macros take `std::format` arguments and are thread-safe.
 
 On the first tick Rail checks the ports and reports Stations that read an event nothing writes, read an event a later
