@@ -204,6 +204,30 @@ namespace Rail
 
                 if (isWriter)
                 {
+                    // two stations writing the same type always run one after the other, report each pair once
+                    for (int j = i + 1; j < m_Stations.size(); j++)
+                    {
+                        for (auto& otherPort : m_Stations[j]->m_Ports)
+                        {
+                            bool otherIsWriter =
+                                otherPort->Access == PortAccess::Write || otherPort->Access == PortAccess::WriteDefer;
+
+                            if (otherPort->EventType == port.EventType && otherIsWriter)
+                            {
+                                RAIL_INFO(
+                                    "{0} (#{1}) and {2} (#{3}) both write {4}, so they run one after the other. Give "
+                                    "each its own event type if they should run in parallel",
+                                    crntStation.GetName(),
+                                    i,
+                                    m_Stations[j]->GetName(),
+                                    j,
+                                    port.EventName
+                                );
+                                break;
+                            }
+                        }
+                    }
+
                     // the network reads exit events itself
                     if (port.EventType == exitType)
                     {

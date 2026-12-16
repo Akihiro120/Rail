@@ -116,6 +116,27 @@ namespace Rail
             }
         }
 
+        // the most recent unhandled event, or nullptr if there are none
+        const T* Latest() const
+        {
+            RAIL_ASSERT(p_Station->m_EventStore, "Latest called before OnAttach?");
+
+            const T* latest = nullptr;
+            for (const T& event : Observe())
+            {
+                latest = &event;
+            }
+
+            return latest;
+        }
+
+        // the only unhandled event, for types that are emitted once per tick
+        const T& Single() const
+        {
+            RAIL_ASSERT(Count() == 1, "Only one of '{}' can exist, but there are {}", Detail::TypeName<T>(), Count());
+            return *Latest();
+        }
+
         bool Any() const
         {
             RAIL_ASSERT(p_Station->m_EventStore, "HasEvents called before OnAttach?");

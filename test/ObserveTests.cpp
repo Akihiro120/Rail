@@ -1,5 +1,7 @@
 #include "Rail.h"
 #include "TestHelpers.h"
+#include <cstdio>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <ranges>
 #include <type_traits>
@@ -190,6 +192,61 @@ namespace
         }
     };
 
+    // produces a single Ping{7} every tick
+    class SingleProducer : public Rail::Station
+    {
+    public:
+        Rail::Write<Ping> m_PingOut{this};
+
+        void OnTick(Rail::TickContext) override
+        {
+            m_PingOut.Emit(Ping{.x = 7});
+        }
+    };
+
+    // handles every odd ping
+    class OddHandler : public Rail::Station
+    {
+    public:
+        Rail::Modify<Ping> m_PingIn{this};
+
+        void OnTick(Rail::TickContext) override
+        {
+            for (auto ping : m_PingIn.Dispatch())
+            {
+                if (ping->x % 2 != 0)
+                {
+                    ping.Handle();
+                }
+            }
+        }
+    };
+
+    // records the latest ping, or -1 when there is none
+    class LatestRecorder : public Rail::Station
+    {
+    public:
+        Rail::Read<Ping> m_PingIn{this};
+
+        void OnTick(Rail::TickContext) override
+        {
+            const Ping* latest = m_PingIn.Latest();
+            Observed::First.push_back(latest ? latest->x : -1);
+        }
+    };
+
+    // records the single ping
+    class SingleRecorder : public Rail::Station
+    {
+    public:
+        Rail::Read<Ping> m_PingIn{this};
+
+        void OnTick(Rail::TickContext) override
+        {
+            Observed::First.push_back(m_PingIn.Single().x);
+        }
+    };
+
     // compile-time checks on what Observe hands out; Observe is protected, so check from a station
     class TypeProbe : public Rail::Station
     {
@@ -357,3 +414,86 @@ TEST_F(ObserveTest, TickingDoesNotCreateBatches)
     EXPECT_TRUE(Observed::First.empty());
     EXPECT_EQ(logs.Count(Rail::LogType::Info), before);
 }
+
+// ---- Latest and Single ----
+
+TEST_F(ObserveTest, LatestIsTheMostRecentEvent)
+{
+    network.AddStation<Producer>();
+    network.AddStation<LatestRecorder>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Observed::First, (std::vector<int>{3}));
+}
+
+TEST_F(ObserveTest, LatestSkipsHandledEvents)
+{
+    network.AddStation<Producer>();
+    network.AddStation<OddHandler>();
+    network.AddStation<LatestRecorder>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Observed::First, (std::vector<int>{2}));
+}
+
+TEST_F(ObserveTest, LatestIsNullWhenNoEventsExist)
+{
+    network.AddStation<LatestRecorder>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Observed::First, (std::vector<int>{-1}));
+}
+
+TEST_F(ObserveTest, LatestSeesDeferredEventsOnNextTick)
+{
+    network.AddStation<DeferringProducer>();
+    network.AddStation<LatestRecorder>();
+
+    network.Tick(0.0);
+    network.Tick(0.0);
+    EXPECT_EQ(Observed::First, (std::vector<int>{-1, 10}));
+}
+
+TEST_F(ObserveTest, SingleIsTheOnlyEvent)
+{
+    network.AddStation<SingleProducer>();
+    network.AddStation<SingleRecorder>();
+
+    network.Tick(0.0);
+    network.Tick(0.0);
+    EXPECT_EQ(Observed::First, (std::vector<int>{7, 7}));
+}
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG)
+
+namespace
+{
+    // ticks a network where the reader expects one ping; used inside death tests
+    template <typename... Producers> void TickSingleRecorder()
+    {
+        // route log messages to stderr so the death test can match them
+        Rail::Internal::SetLogCallback(
+            [](Rail::LogType, const char* msg)
+            {
+                std::fprintf(stderr, "%s\n", msg);
+            }
+        );
+
+        Rail::Network network;
+        (network.AddStation<Producers>(), ...);
+        network.AddStation<SingleRecorder>();
+        network.Tick(0.0);
+    }
+}
+
+TEST(ObserveDeathTest, SingleWithSeveralEventsExits)
+{
+    EXPECT_EXIT(TickSingleRecorder<Producer>(), ::testing::ExitedWithCode(EXIT_FAILURE), "Only one of");
+}
+
+TEST(ObserveDeathTest, SingleWithNoEventsExits)
+{
+    EXPECT_EXIT(TickSingleRecorder<>(), ::testing::ExitedWithCode(EXIT_FAILURE), "but there are 0");
+}
+
+#endif

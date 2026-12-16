@@ -357,6 +357,12 @@ namespace
             return CountContaining(Rail::LogType::Info, {"no other station reads it"});
         }
 
+        // the info Validate gives for two stations writing the same type
+        int SharedWrites() const
+        {
+            return CountContaining(Rail::LogType::Info, {"both write"});
+        }
+
         int Validations() const
         {
             return logs.Count(Rail::LogType::Validation);
@@ -705,6 +711,57 @@ TEST_F(DeclarationTest, ReadingYourOwnWriteDoesNotCountAsAReader)
 {
     BuildAndValidate<DeclTest::PingDeferredSelfLoop>();
     EXPECT_EQ(UnreadWrites(), 1);
+}
+
+// ---- writes shared between stations ----
+
+TEST_F(DeclarationTest, TwoWritersOfTheSameTypeAreReportedAsInfo)
+{
+    // writes always conflict, so the two stations can never run in parallel
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingWriter>();
+
+    EXPECT_EQ(Validations(), 0);
+    EXPECT_EQ(Warnings(), 0);
+    EXPECT_EQ(
+        CountContaining(
+            Rail::LogType::Info, {"DeclTest::PingWriter (#0)", "DeclTest::PingWriter (#1)", "RailTest::Ping"}
+        ),
+        1
+    );
+}
+
+TEST_F(DeclarationTest, DeferredAndPlainWritersOfTheSameTypeAreReported)
+{
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingDeferredWriter>();
+    EXPECT_EQ(SharedWrites(), 1);
+}
+
+TEST_F(DeclarationTest, EachPairOfWritersIsReportedOnce)
+{
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingWriter, DeclTest::PingWriter>();
+
+    EXPECT_EQ(SharedWrites(), 3);
+    EXPECT_EQ(CountContaining(Rail::LogType::Info, {"(#0)", "(#1)", "both write"}), 1);
+    EXPECT_EQ(CountContaining(Rail::LogType::Info, {"(#0)", "(#2)", "both write"}), 1);
+    EXPECT_EQ(CountContaining(Rail::LogType::Info, {"(#1)", "(#2)", "both write"}), 1);
+}
+
+TEST_F(DeclarationTest, WriteAndDeferInOneStationIsNotReportedAsShared)
+{
+    BuildAndValidate<DeclTest::PingWriteAndDefer>();
+    EXPECT_EQ(SharedWrites(), 0);
+}
+
+TEST_F(DeclarationTest, WritersOfDifferentTypesAreNotReportedAsShared)
+{
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PongWriter>();
+    EXPECT_EQ(SharedWrites(), 0);
+}
+
+TEST_F(DeclarationTest, AWriterAndAReaderAreNotReportedAsShared)
+{
+    BuildAndValidate<DeclTest::PingWriter, DeclTest::PingReader, DeclTest::PingModifier>();
+    EXPECT_EQ(SharedWrites(), 0);
 }
 
 // ---- exit events ----
