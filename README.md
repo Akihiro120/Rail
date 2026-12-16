@@ -9,6 +9,9 @@ wherever it's safe, without you writing any locks or jobs.
 Stations behave as if they ran one at a time in the order you added them, so the thread count changes how long a tick
 takes but never what it computes.
 
+**Documentation:** [akihiro120.github.io/Rail](https://akihiro120.github.io/Rail/) has a getting-started guide, every
+concept in depth, patterns for structuring a game, rendering with any graphics API, and a full API reference.
+
 ## Example
 
 ```cpp
@@ -69,6 +72,108 @@ int main()
         network.Tick(1.0 / 60.0);  // prints "ping 2" each tick
     }
 }
+```
+
+## Using Rail
+
+### 1. Add it to your project
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG main)
+FetchContent_MakeAvailable(Rail)
+target_link_libraries(MyGame PRIVATE Rail::Rail)
+```
+
+It needs CMake 3.25+ and GCC 14+, Clang 18+ or MSVC 19.37+. Then `#include "Rail.h"`.
+
+### 2. Define events
+
+Any class that can be moved is an event. Events carry data between Stations and last one tick.
+
+```cpp
+struct KeyPressed { int Key = 0; };
+struct PlayerMoved { float X = 0, Y = 0; };
+```
+
+### 3. Write Stations
+
+A Station declares a port for each event type it uses, and does its work in `OnTick`. Keep data that lasts between
+ticks in members or a `RAIL_DATA`.
+
+```cpp
+class Player : public Rail::Station
+{
+    RAIL_READ(m_Keys, KeyPressed);
+    RAIL_WRITE(m_Moved, PlayerMoved);
+    float m_X = 0;
+
+    void OnTick(Rail::TickContext tick) override
+    {
+        for (const KeyPressed& key : m_Keys)
+        {
+            if (key.Key == 'D') m_X += 5.0f * static_cast<float>(tick.DeltaTime);
+        }
+        m_Moved.Emit({.X = m_X});
+    }
+};
+```
+
+### 4. Build the network and run it
+
+```cpp
+int main()
+{
+    Rail::Network network;
+    network.EnableDefaultCallbacks();  // print Rail's messages in color
+
+    network.AddStation<Window>();      // writers before the Stations that read them
+    network.AddStation<Player>();
+    network.AddStation<Audio>();
+
+    while (network.IsRunning())        // until a Station emits Rail::NetworkEvents::Exit
+    {
+        network.Tick(FrameTime());
+    }
+}
+```
+
+On the first tick Rail checks the ports and tells you about mistakes, such as a reader added before its writer.
+
+### Choosing a port
+
+| You want to | Use |
+| --- | --- |
+| look at events | `RAIL_READ` |
+| change events, or stop later Stations seeing them | `RAIL_MODIFY` |
+| send events to Stations added after you | `RAIL_WRITE` |
+| send events to Stations added before you, or to the next tick | `RAIL_WRITE_DEFER` |
+| send a type many Stations produce, in parallel | `RAIL_WRITE_SHARED` |
+| keep your own data between ticks, and loop over it in parallel | `RAIL_DATA` |
+
+### Common recipes
+
+```cpp
+// something that comes once per tick, such as input or the camera
+if (const CameraState* camera = m_Camera.Latest()) { /* ... */ }
+
+// a system that must run on the main thread, such as a window or OpenGL
+class Window : public Rail::Station { RAIL_MAIN_THREADED(); /* ... */ };
+
+// split one Station's work over the thread pool
+m_Bodies.Parallel(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
+
+// let other Stations read your data without copying it: a const view, valid for this tick
+m_View.Emit({.World = &m_World});
+
+// a Station asking the network to remove it, through a listener
+network.AddListener([](Rail::Network& network, const RemoveMe& request) { network.RemoveStation(request.Station); });
+
+// stop the program
+m_Exit.Emit({});  // with RAIL_WRITE(m_Exit, Rail::NetworkEvents::Exit)
+
+// see why two Stations don't run at the same time
+std::cout << network.DumpGraph();
 ```
 
 ## How a tick runs
