@@ -12,7 +12,7 @@
 
 using namespace RailTest;
 
-namespace SyntaxTest
+namespace SyntaxCheck
 {
     // events with no base class
     struct Plain
@@ -207,7 +207,7 @@ namespace SyntaxTest
     };
 }
 
-using namespace SyntaxTest;
+using namespace SyntaxCheck;
 
 // ---- events without a base class ----
 

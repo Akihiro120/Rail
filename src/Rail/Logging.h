@@ -152,13 +152,15 @@ namespace Rail
     {                                                                                                                  \
     } while (0)
 #else
+// _Exit rather than exit: an assert can fire on several worker threads at once, and exit run twice, or while other
+// threads still use the globals it destroys, can crash instead of exiting
 #define RAIL_ASSERT(x, ...)                                                                                            \
     do                                                                                                                 \
     {                                                                                                                  \
         if (!(x))                                                                                                      \
         {                                                                                                              \
             ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                     \
-            std::exit(EXIT_FAILURE);                                                                                   \
+            std::_Exit(EXIT_FAILURE);                                                                                  \
         }                                                                                                              \
     } while (0)
 #endif
