@@ -16,7 +16,8 @@
 
 namespace Rail
 {
-    template <Concept::IsEvent T>
+    // read-only events (RAIL_READ_ONLY) can't have a modify port
+    template <Concept::IsModifiableEvent T>
     class Modify : public PortBase
     {
     public:

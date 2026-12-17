@@ -28,7 +28,7 @@ namespace Rail
         friend class Read;
         template <Concept::IsEvent T>
         friend class Write;
-        template <Concept::IsEvent T>
+        template <Concept::IsModifiableEvent T>
         friend class Modify;
         template <Concept::IsEvent T>
         friend class WriteDefer;

@@ -61,7 +61,8 @@ This is safe without locks because:
 
 - **Don't keep the pointer** in a member for later. Next tick the data may have moved.
 - **Never emit a view with `RAIL_WRITE_DEFER`.** It would arrive after the owner changed the data again.
-- **Make the pointer `const`**, so the compiler stops readers from changing the data.
+- **Make the pointer `const`**, so the compiler stops readers from changing the data, and mark the view
+  `RAIL_READ_ONLY()`, so no Station can change or handle the view itself.
 - **Handle a missing view.** If the owner throws, it's deactivated and stops emitting it.
 
 Views are worth it for large data read by many Stations: a physics world, a navigation mesh, a resource table. For

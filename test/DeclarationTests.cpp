@@ -301,6 +301,28 @@ namespace
     template <typename T>
     concept ValidWriteDefer = requires { typename Rail::WriteDefer<T>; };
 
+    template <typename T>
+    concept ValidWriteShared = requires { typename Rail::WriteShared<T>; };
+
+    // a read-only event, with and without a base class
+    struct Camera
+    {
+        RAIL_READ_ONLY();
+        int Frame = 0;
+    };
+
+    struct ReadOnlyPing : public Rail::Event
+    {
+        RAIL_READ_ONLY();
+        int x = 0;
+    };
+
+    // an event with an unrelated type named ReadOnly is not read-only
+    struct NotReadOnly
+    {
+        using ReadOnly = int;
+    };
+
     template <typename Port, typename Event>
     concept CanProduce = requires(Port& port, Event event) { port.Emit(std::move(event)); };
 
@@ -406,6 +428,20 @@ TEST(Ports, OnlyEventsCanBePorted)
 {
     static_assert(ValidRead<Ping> && ValidModify<Ping> && ValidWrite<Ping> && ValidWriteDefer<Ping>);
     static_assert(!ValidRead<int> && !ValidModify<int> && !ValidWrite<int> && !ValidWriteDefer<int>);
+}
+
+TEST(Ports, ReadOnlyEventsCanBeReadAndWrittenButNotModified)
+{
+    static_assert(Rail::Concept::IsReadOnlyEvent<Camera> && Rail::Concept::IsReadOnlyEvent<ReadOnlyPing>);
+    static_assert(!Rail::Concept::IsReadOnlyEvent<Ping> && !Rail::Concept::IsReadOnlyEvent<NotReadOnly>);
+
+    static_assert(ValidRead<Camera> && ValidWrite<Camera> && ValidWriteDefer<Camera> && ValidWriteShared<Camera>);
+    static_assert(!ValidModify<Camera> && !ValidModify<ReadOnlyPing>);
+    static_assert(ValidModify<Ping> && ValidModify<NotReadOnly>);
+
+    // the marker doesn't stop the event being built with designated initializers
+    Camera camera{.Frame = 3};
+    EXPECT_EQ(camera.Frame, 3);
 }
 
 TEST(Ports, WritersOnlyEmitTheirOwnEventType)

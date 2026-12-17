@@ -59,6 +59,8 @@ for (auto hit : m_Hits)          // each one is a Rail::EventRef<Hit>
 }
 ```
 
+Events marked [`RAIL_READ_ONLY()`](events.md#read-only-events) can't have a modify port; it doesn't compile.
+
 `Mutable()` is deliberately explicit, so the places that change events stand out. `Handle()` takes effect when the
 Station finishes its tick: later Stations don't see the event, but the rest of this Station's loop still does.
 `m_Hits.Dispatch()` gives the same range.

@@ -51,6 +51,29 @@ A Station with a modify port can **handle** an event. Handled events are hidden 
 the one that handled them, and from [listeners](../guides/changing-the-network.md#listeners). Use it for events only
 one Station should act on, such as a click that the UI consumed before the game saw it.
 
+## Read-only events
+
+Some events are facts that nobody should change after they're sent: the camera for this frame, the input state, a
+view of another Station's data. Mark them read-only:
+
+```cpp
+struct CameraState
+{
+    RAIL_READ_ONLY();
+    glm::mat4 ViewProj;
+};
+```
+
+Read ports and every kind of write port work as usual, but a modify port for the type doesn't compile, so no Station
+can change it or handle it. The error names the cause:
+
+```
+error: constraints not satisfied for class template 'Modify' [with T = CameraState]
+note: because '!IsReadOnlyEvent<CameraState>' evaluated to false
+```
+
+The marker is a type alias, so the event stays a plain struct and `{.ViewProj = ...}` still works.
+
 ## Choosing event types
 
 - **One type per meaning.** `PlayerMoved` and `EnemyMoved` are better than one `Moved` with a flag, because Rail

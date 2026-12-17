@@ -25,9 +25,55 @@ namespace SyntaxCheck
         std::unique_ptr<int> Value;
     };
 
+    // a read-only event: it can be written and read, never modified
+    struct Frame
+    {
+        RAIL_READ_ONLY();
+        int Number = 0;
+    };
+
     struct Seen
     {
         inline static std::vector<std::string> Calls;
+    };
+
+    class FrameWriter : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext tick) override
+        {
+            m_Out.Emit({.Number = static_cast<int>(tick.Tick)});
+        }
+
+    private:
+        RAIL_WRITE(m_Out, Frame);
+    };
+
+    class FrameSharedWriter : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext) override
+        {
+            m_Out.Emit({.Number = 100});
+        }
+
+    private:
+        RAIL_WRITE_SHARED(m_Out, Frame);
+    };
+
+    class FrameReader : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext) override
+        {
+            for (const Frame& frame : m_In)
+            {
+                Seen::Calls.push_back("frame " + std::to_string(frame.Number));
+            }
+        }
+
+    private:
+        RAIL_READ(m_In, Frame);
     };
 
     // writes Plain{1}..Plain{4}, a deferred Plain{10}, and a shared Plain{20}
@@ -248,6 +294,22 @@ TEST_F(SyntaxTest, MoveOnlyPlainEventsWork)
 
     network.Tick(0.0);
     EXPECT_EQ(Seen::Calls, (std::vector<std::string>{"value 5"}));
+}
+
+TEST_F(SyntaxTest, ReadOnlyEventsAreWrittenAndRead)
+{
+    network.AddStation<FrameWriter>();
+    network.AddStation<FrameSharedWriter>();
+    network.AddStation<FrameReader>();
+    network.AddListener([](Rail::Network&, const Frame& frame) { Seen::Calls.push_back("listen " + std::to_string(frame.Number)); });
+
+    network.Tick(0.0);
+    network.Tick(0.0);
+    EXPECT_EQ(
+        Seen::Calls,
+        (std::vector<std::string>{"frame 0", "frame 100", "listen 0", "listen 100", "frame 1", "frame 100", "listen 1",
+                                  "listen 100"})
+    );
 }
 
 // ---- ports in a range-for ----

@@ -365,6 +365,17 @@ Read and modify ports are ranges of their unhandled events, so they go straight 
 `std::views` pipeline (`m_In.Observe()` and `m_In.Dispatch()` do the same). `Emit({.x = 1})` builds the event in place.
 `Handle()` hides an event from every Station that runs after this one.
 
+An event can be marked read-only, so no Station can change or handle it once it's emitted; a modify port for it is a
+compile error. Reading and every kind of write still work:
+
+```cpp
+struct CameraState
+{
+    RAIL_READ_ONLY();
+    glm::mat4 ViewProj;
+};
+```
+
 `Latest()` returns the most recent unhandled event, or `nullptr` if there are none. `Single()` returns the only one, and
 debug builds assert there is exactly one. Both are for events emitted once per tick, such as input or a camera.
 

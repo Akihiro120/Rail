@@ -103,6 +103,8 @@ Only one `Network` can exist at a time.
 | --- | --- |
 | `Rail::Concept::IsEvent<T>` | true for any class that can be moved |
 | `Rail::NetworkEvents::Exit` | emit it to stop the network after this tick |
+| `RAIL_READ_ONLY()` | inside an event: it can be read and written, but a modify port for it doesn't compile |
+| `Rail::Concept::IsReadOnlyEvent<T>` | true for events marked `RAIL_READ_ONLY()` |
 
 ## Constants
 
