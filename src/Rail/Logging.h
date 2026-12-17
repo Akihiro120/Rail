@@ -28,6 +28,7 @@ namespace Rail
         inline constexpr const char* Reset = "\x1b[0m";
         inline constexpr const char* Bold = "\x1b[1m";
         inline constexpr const char* Gray = "\x1b[90m";
+        inline constexpr const char* LightGray = "\x1b[37m";
         inline constexpr const char* Red = "\x1b[31m";
         inline constexpr const char* Green = "\x1b[32m";
         inline constexpr const char* Yellow = "\x1b[33m";
@@ -43,7 +44,7 @@ namespace Rail
         switch (type)
         {
         case LogType::Log:
-            return Color::Gray;
+            return Color::LightGray;
         case LogType::Info:
             return Color::Green;
         case LogType::Warn:
