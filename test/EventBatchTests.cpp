@@ -358,7 +358,12 @@ TEST(EventStore, LogsOnlyWhenABatchIsCreated)
     store.GetOrCreateBatch<Ping>();
     store.GetOrCreateBatch<Pong>();
 
-    EXPECT_EQ(logs.Count(Rail::LogType::Info), 2);
+    int created = 0;
+    for (const LogEntry& entry : logs.Entries())
+    {
+        created += entry.Message == "New event batch created";
+    }
+    EXPECT_EQ(created, 2);
 }
 
 TEST(EventStore, ClearEndsTheTickForEveryBatch)

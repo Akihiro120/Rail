@@ -172,13 +172,13 @@ TEST_F(NetworkTest, EnableDefaultCallbacksPrintsLogsToTheConsole)
     } clearCallback;
 
     network.EnableDefaultCallbacks();
-    EXPECT_EQ(Rail::Internal::s_LogCallback.load(), &Rail::ColoredConsoleLogCallback);
+    EXPECT_EQ(Rail::Internal::s_LogMessageCallback.load(), &Rail::ColoredConsoleLogCallback);
 
     ::testing::internal::CaptureStdout();
     RAIL_INFO("hello {}", 1);
     std::string out = ::testing::internal::GetCapturedStdout();
 
-    EXPECT_NE(out.find("[INFO ]"), std::string::npos);
+    EXPECT_NE(out.find("INFO"), std::string::npos);
     EXPECT_NE(out.find("hello 1"), std::string::npos);
 }
 

@@ -29,24 +29,24 @@ namespace Rail
         // no point making more threads, we just keep the existing
         if (m_ThreadsCreated)
         {
-            RAIL_WARN("Cannot set threads after initialization");
+            RAIL_INTERNAL_WARN("Cannot set threads after initialization");
             return;
         }
 
         if (num <= 0)
         {
-            RAIL_FATAL("Number of worker threads must be a value of 1 or more");
+            RAIL_INTERNAL_FATAL("Number of worker threads must be a value of 1 or more");
             num = 1;
         }
 
         if (num > std::thread::hardware_concurrency())
         {
-            RAIL_FATAL("Number of requested threads must not exceed hardware limit");
+            RAIL_INTERNAL_FATAL("Number of requested threads must not exceed hardware limit");
             num = std::min((int)num, (int)std::thread::hardware_concurrency());
         }
 
         m_NumWorkers = num - 1;
-        RAIL_LOG("Thread Pool created with {} threads", m_NumWorkers + 1);
+        RAIL_INTERNAL_LOG("Thread Pool created with {} threads", m_NumWorkers + 1);
 
         // create threads
         for (int i = 0; i < m_NumWorkers; i++)
@@ -59,7 +59,7 @@ namespace Rail
                         int result = pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
                         if (result != 0)
                         {
-                            RAIL_FATAL("Failed to set QoS class");
+                            RAIL_INTERNAL_FATAL("Failed to set QoS class");
                         }
 #endif
                         using Clock = std::chrono::steady_clock;

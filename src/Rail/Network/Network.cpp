@@ -13,7 +13,7 @@ namespace Rail
         // only one network can exist at a time, checked in every build
         if (s_Exists.exchange(true))
         {
-            RAIL_FATAL("Only one Rail::Network can exist at a time; destroy the existing one before creating another");
+            RAIL_INTERNAL_FATAL("Only one Rail::Network can exist at a time; destroy the existing one before creating another");
             std::exit(EXIT_FAILURE);
         }
 
@@ -32,12 +32,12 @@ namespace Rail
             }
             catch (std::exception& e)
             {
-                RAIL_ERROR("{}", e.what());
+                RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", station->GetName(), e.what());
             }
         }
 
         m_Stations.clear();
-        RAIL_INFO("Network shutdown");
+        RAIL_INTERNAL_INFO("Network shut down");
 
         s_Exists.store(false);
     }
@@ -177,7 +177,7 @@ namespace Rail
         auto it = std::ranges::find_if(m_Stations, [station](auto& added) { return added.get() == station; });
         if (it == m_Stations.end())
         {
-            RAIL_WARN("RemoveStation was given a station that isn't in the network");
+            RAIL_INTERNAL_WARN("RemoveStation was given a station that isn't in the network");
             return;
         }
 
@@ -187,11 +187,11 @@ namespace Rail
         }
         catch (std::exception& e)
         {
-            RAIL_ERROR("{}", e.what());
+            RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", (*it)->GetName(), e.what());
         }
 
         // events it already committed stay, including deferred ones for the next tick
-        RAIL_INFO("{} has been removed", (*it)->GetName());
+        RAIL_INTERNAL_INFO("{} has been removed", (*it)->GetName());
         m_Stations.erase(it);
         m_StagesDirty = true;
     }
@@ -286,7 +286,7 @@ namespace Rail
 
                             if (otherPort->EventType == port.EventType && otherIsWriter)
                             {
-                                RAIL_INFO(
+                                RAIL_INTERNAL_INFO(
                                     "{0} (#{1}) and {2} (#{3}) both write {4}, so they run one after the other. Use "
                                     "RAIL_WRITE_SHARED in both, or give each its own event type, if they should run "
                                     "in parallel",
@@ -328,7 +328,7 @@ namespace Rail
 
                     if (!read)
                     {
-                        RAIL_INFO(
+                        RAIL_INTERNAL_INFO(
                             "{0} (#{1}) writes {2}, but no other station reads it",
                             crntStation.GetName(),
                             i,
@@ -378,7 +378,7 @@ namespace Rail
                     // deferred events reach every station next tick, so those are fine wherever the writer is
                     if (writes && j > i)
                     {
-                        RAIL_WARN(
+                        RAIL_INTERNAL_WARN(
                             "{0} (#{1}) reads {2}, but {3} (#{4}) writes it later, so {0} never sees those events. "
                             "Add {0} after {3}, or use RAIL_WRITE_DEFER in {3}",
                             crntStation.GetName(),
@@ -392,7 +392,7 @@ namespace Rail
 
                 if (!written)
                 {
-                    RAIL_VALIDATION(
+                    RAIL_INTERNAL_VALIDATION(
                         "{0} (#{1}) reads {2}, but no other station writes it", crntStation.GetName(), i, port.EventName
                     );
                 }
@@ -400,7 +400,7 @@ namespace Rail
                 // the network only exits on exit events that no station has handled
                 if (port.Access == PortAccess::Modify && port.EventType == exitType)
                 {
-                    RAIL_WARN(
+                    RAIL_INTERNAL_WARN(
                         "{0} (#{1}) modifies {2}, handling it stops the network from exiting",
                         crntStation.GetName(),
                         i,

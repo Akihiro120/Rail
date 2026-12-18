@@ -84,7 +84,8 @@ The port macros declare a member and connect it to the Station. `RAIL_READ(m_Key
 ```cpp
 int main()
 {
-    Rail::SetLogCallback(Rail::ColoredConsoleLogCallback); // print Rail's messages
+    Rail::SetLogCallback(Rail::ColoredConsoleLogCallback); // print log messages
+    Rail::EnableRailLogs(Rail::LogType::Warn);             // and Rail's warnings, while developing
 
     Rail::Network network;
     network.AddStation<Keyboard>();
@@ -93,10 +94,10 @@ int main()
 ```
 
 **Order matters.** A Station only sees events from Stations added before it. `Player` reads what `Keyboard` writes, so
-`Keyboard` goes first. If you get it backwards, Rail tells you on the first tick:
+`Keyboard` goes first. If you get it backwards, Rail warns you on the first tick:
 
 ```
-[WARN ] Player (#0) reads KeyPressed, but Keyboard (#1) writes it later, so Player never sees those events. ...
+17:14:53.821  WARN   rail  Player (#0) reads KeyPressed, but Keyboard (#1) writes it later, so Player never sees ...
 ```
 
 ## 4. Tick it
@@ -114,7 +115,8 @@ the end of the tick.
 
 ## What Rail did for you
 
-- It checked on the first tick that every event someone reads is written by someone.
+- It checked on the first tick that every event someone reads is written by someone. Rail prints only its errors unless
+  you ask for more, which is why `main` turns its warnings on too.
 - It worked out the order from the ports: `Player` waits for `Keyboard`, `Audio` waits for `Player`.
 - If you add a Station that shares no events with these, such as a `Weather` system, it runs at the same time as them,
   on another thread, with no extra code.

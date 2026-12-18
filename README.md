@@ -138,7 +138,9 @@ int main()
 }
 ```
 
-On the first tick Rail checks the ports and tells you about mistakes, such as a reader added before its writer.
+On the first tick Rail checks the ports and reports broken setups, such as a Station reading a type nothing writes.
+While developing, `Rail::EnableRailLogs(Rail::LogType::Warn)` also shows likely mistakes, such as a reader added
+before its writer.
 
 ### Choosing a port
 
@@ -522,7 +524,8 @@ Station; the one that owns that ID acts on it and the rest ignore it.
 and run one after the other anyway.
 
 **Share-write types that many Stations produce.** Two Stations writing the same type with `RAIL_WRITE` run one after
-the other, and Rail reports this on the first tick. With `RAIL_WRITE_SHARED` they run at the same time, and every
+the other, and Rail reports this on the first tick (with `Rail::EnableRailLogs(Rail::LogType::Info)`). With
+`RAIL_WRITE_SHARED` they run at the same time, and every
 reader still has one port:
 
 ```cpp
@@ -532,14 +535,45 @@ RAIL_READ(m_Draws, Draws);         // in the renderer, which sees every Station'
 
 ## Logging
 
-All output goes to one callback. Use `Rail::ColoredConsoleLogCallback` or your own `void(Rail::LogType, const char*)`.
-`network.EnableDefaultCallbacks()` sets it to `Rail::ColoredConsoleLogCallback` in one call. The callback is shared by
-the whole program, so this replaces one set before, and messages logged before it's set (such as the network's own
-startup messages) aren't printed.
-The `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` macros take `std::format` arguments and are thread-safe.
+`network.EnableDefaultCallbacks()` prints messages to the terminal:
 
-On the first tick Rail checks the ports and reports Stations that read an event nothing writes, read an event a later
-Station writes, or write the same event type as another Station (which makes them run one after the other).
+```
+17:14:53.820  INFO   level forest loaded
+17:14:53.821  LOG    spawned 12 enemies
+17:14:53.821  WARN   rail  Player (#0) reads KeyPressed, but Keyboard (#1) writes it later, ...
+17:14:53.821  ERROR  rail  Enemies threw and was deactivated: index out of range
+```
+
+**Your messages** come from the `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` macros, which take `std::format`
+arguments and are thread-safe. They're all shown by default; a level drops the less important ones:
+
+```cpp
+Rail::SetLogLevel(Rail::LogType::Info);   // drop your RAIL_LOG details
+// types go from least to most severe: Log, Info, Warn, Validation, Error, Fatal
+```
+
+**Rail's own messages** are tagged `rail`, and only its errors are shown by default (`Validation`, `Error`, `Fatal`).
+Turn on each other type when you want it:
+
+```cpp
+Rail::EnableRailLogs(Rail::LogType::Warn);                       // likely mistakes, like a reader before its writer
+Rail::EnableRailLogs(Rail::LogType::Info);                       // hints, such as Stations that run one after the other
+Rail::EnableRailLogs(Rail::LogType::Log);                        // every detail, such as each Station added
+Rail::DisableRailLogs(Rail::LogType::Validation);                // or turn a type off
+Rail::SetRailLogs({Rail::LogType::Warn, Rail::LogType::Error});  // exactly these
+Rail::EnableAllRailLogs();                                       // everything
+Rail::ResetRailLogs();                                           // back to errors only
+```
+
+Messages that are filtered out are dropped before they're formatted, so they cost almost nothing. Asserts always print.
+
+The callback is shared by the whole program. For your own, pass `Rail::SetLogCallback` either a
+`void(Rail::LogType, const char*)` or a `void(const Rail::LogMessage&)`, which also gets `Source` (`Rail::LogSource::App`
+or `Rail::LogSource::Rail`). Either only receives messages that pass the filters.
+
+On the first tick Rail checks the ports. It reports Stations that read an event nothing writes as an error; Stations
+that read an event a later Station writes as a warning; and Stations that write the same event type as another (which
+makes them run one after the other) as a hint.
 
 ## Profiling
 

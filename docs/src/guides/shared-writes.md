@@ -7,11 +7,11 @@ Stations writing the same type conflicts, so they run **one after the other**:
 Doors (writes Draws) -> Enemies (writes Draws) -> Items (writes Draws) -> Renderer
 ```
 
-Rail tells you on the first tick:
+With `Rail::EnableRailLogs(Rail::LogType::Info)`, Rail tells you on the first tick:
 
 ```
-[INFO ] Doors (#3) and Enemies (#4) both write Draws, so they run one after the other. Use RAIL_WRITE_SHARED in both,
-        or give each its own event type, if they should run in parallel
+INFO   rail  Doors (#3) and Enemies (#4) both write Draws, so they run one after the other. Use RAIL_WRITE_SHARED in both,
+             or give each its own event type, if they should run in parallel
 ```
 
 ## `RAIL_WRITE_SHARED`

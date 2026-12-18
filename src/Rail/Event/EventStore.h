@@ -35,7 +35,7 @@ namespace Rail
             if (inserted)
             {
                 it->second = std::make_unique<EventBatch<T>>();
-                RAIL_INFO("New event batch created");
+                RAIL_INTERNAL_LOG("New event batch created");
             }
 
             return static_cast<EventBatch<T>&>(*it->second);

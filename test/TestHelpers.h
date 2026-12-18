@@ -70,26 +70,33 @@ namespace RailTest
     {
         Rail::LogType Type;
         std::string Message;
+        Rail::LogSource Source = Rail::LogSource::App;
     };
 
     // captures every log message for the lifetime of the object
     class LogCapture
     {
     public:
+        // every message is captured, Rail's own included, whatever the levels were
         LogCapture()
         {
             s_Entries.clear();
+            Rail::SetLogLevel(Rail::LogType::Log);
+            Rail::EnableAllRailLogs();
             Rail::Internal::SetLogCallback(
-                [](Rail::LogType type, const char* msg)
+                [](const Rail::LogMessage& message)
                 {
-                    s_Entries.push_back(LogEntry{type, msg});
+                    s_Entries.push_back(LogEntry{message.Type, std::string(message.Text), message.Source});
                 }
             );
         }
 
+        // puts the defaults back
         ~LogCapture()
         {
             Rail::Internal::SetLogCallback(nullptr);
+            Rail::SetLogLevel(Rail::LogType::Log);
+            Rail::ResetRailLogs();
         }
 
         LogCapture(const LogCapture&) = delete;

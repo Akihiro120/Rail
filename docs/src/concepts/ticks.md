@@ -56,8 +56,9 @@ Station, before anything else is emitted. That makes them the way to:
 ## When order surprises you
 
 - **A reader added before its writer never sees the events.** They're cleared before the reader runs again. Rail warns
-  about this on the first tick. Move the reader after the writer, or make the writer defer.
-- **Two writers of the same type run one after the other.** Rail reports this on the first tick. Use
+  about this on the first tick, with `Rail::EnableRailLogs(Rail::LogType::Warn)`. Move the reader after the writer, or
+  make the writer defer.
+- **Two writers of the same type run one after the other.** With `Rail::EnableRailLogs(Rail::LogType::Info)`, Rail reports this on the first tick. Use
   `RAIL_WRITE_SHARED`, or give each writer its own type.
 - **Need to see why two Stations didn't run in parallel?** `network.DumpGraph()` shows every dependency and the event
   types that cause it.

@@ -116,7 +116,15 @@ Only one `Network` can exist at a time.
 
 | Name | |
 | --- | --- |
-| `Rail::SetLogCallback(fn)` | sets the program-wide callback, `void(Rail::LogType, const char*)` |
-| `Rail::ColoredConsoleLogCallback` | a ready-made callback that prints in color |
-| `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` | log with `std::format` arguments, from any thread |
-| `Rail::LogType` | `Log`, `Info`, `Warn`, `Fatal`, `Validation`, `Error` |
+| `Rail::SetLogCallback(fn)` | sets the program-wide callback: `void(Rail::LogType, const char*)` or `void(const Rail::LogMessage&)` |
+| `Rail::ColoredConsoleLogCallback` | a ready-made callback that prints a timestamp, the type and the message |
+| `Rail::SetLogLevel(type)` | the lowest type of your own messages that's passed on (default `Log`, everything) |
+| `Rail::EnableRailLogs(types...)` | show these types of Rail's own messages (by default only `Validation`, `Error`, `Fatal`) |
+| `Rail::DisableRailLogs(types...)` | hide these types of Rail's own messages |
+| `Rail::SetRailLogs({types...})` | show exactly these types of Rail's own messages |
+| `Rail::EnableAllRailLogs()`, `Rail::ResetRailLogs()` | show all of Rail's messages; back to errors only |
+| `Rail::IsRailLogEnabled(type)` | whether that type of Rail's messages is shown |
+| `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` | log your own messages with `std::format` arguments, from any thread |
+| `Rail::LogType` | `Log`, `Info`, `Warn`, `Validation`, `Error`, `Fatal`, from least to most severe |
+| `Rail::LogSource` | `App` for your messages, `Rail` for Rail's own |
+| `Rail::LogMessage` | `Type`, `Source` and `Text` (a `std::string_view`, valid during the callback) |

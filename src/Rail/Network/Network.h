@@ -92,7 +92,7 @@ namespace Rail
 
                     if constexpr (IsMainThreaded<T>)
                     {
-                        RAIL_LOG("{} is now main threaded", station->m_Name);
+                        RAIL_INTERNAL_LOG("{} runs on the main thread", station->m_Name);
                         station->m_MainThreaded = true;
                     }
 
@@ -109,7 +109,7 @@ namespace Rail
                 {
                     // We failed to create and attach the station, discard all staged at this point
                     station->RollbackChanges();
-                    RAIL_ERROR("{}", e.what());
+                    RAIL_INTERNAL_ERROR("{} threw in OnAttach and was not added: {}", station->m_Name, e.what());
 
                     return nullptr;
                 }
@@ -119,14 +119,14 @@ namespace Rail
                 station->m_Order = ++m_LastOrder;
                 T* added = static_cast<T*>(station.get());
                 m_Stations.push_back(std::move(station));
-                RAIL_INFO("Station has been added");
+                RAIL_INTERNAL_INFO("{} added", Detail::TypeName<T>());
 
                 m_StagesDirty = true;
                 return added;
             }
             catch (std::exception& e)
             {
-                RAIL_ERROR("{}", e.what());
+                RAIL_INTERNAL_ERROR("{} threw in its constructor and was not added: {}", Detail::TypeName<T>(), e.what());
             }
 
             return nullptr;
@@ -239,7 +239,7 @@ namespace Rail
                         }
                         catch (std::exception& e)
                         {
-                            RAIL_ERROR("A listener for {} threw: {}", Detail::TypeName<T>(), e.what());
+                            RAIL_INTERNAL_ERROR("A listener for {} threw: {}", Detail::TypeName<T>(), e.what());
                         }
                     }
                 }
@@ -277,13 +277,13 @@ namespace Rail
             }
             catch (const std::exception& e)
             {
-                RAIL_ERROR("{}", e.what());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", station->GetName(), e.what());
                 station->RollbackChanges();
                 station->Deactivate();
             }
             catch (...)
             {
-                RAIL_LOG("Error caught at {}, deactivating station", station->GetName());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated", station->GetName());
                 station->RollbackChanges();
                 station->Deactivate();
             }

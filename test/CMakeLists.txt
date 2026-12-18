@@ -21,6 +21,7 @@ set (RAIL_TEST_SOURCES
     RemoveStationTests.cpp
     ListenerTests.cpp
     SyntaxTests.cpp
+    LoggingTests.cpp
 )
 
 add_executable(RailTests ${RAIL_TEST_SOURCES})

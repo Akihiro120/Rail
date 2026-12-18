@@ -5,17 +5,22 @@
 All of Rail's messages go to one callback, shared by the whole program. Until you set one, nothing is printed.
 
 ```cpp
-network.EnableDefaultCallbacks();                         // colored output to the terminal
+network.EnableDefaultCallbacks();                         // print to the terminal
 Rail::SetLogCallback(Rail::ColoredConsoleLogCallback);    // the same, before the network exists
-Rail::SetLogCallback([](Rail::LogType type, const char* message) {
-    MyEngineLog(type, message);                           // or your own
-});
 ```
 
-`EnableDefaultCallbacks()` replaces any callback set before, and messages logged before it (such as the network's own
-startup messages) aren't printed. Set the callback before creating the network to see those too.
+The terminal output looks like this, with warnings and errors in color:
 
-Your own code can log through the same callback, with `std::format` arguments, from any thread:
+```
+17:14:53.820  INFO   level forest loaded
+17:14:53.821  LOG    spawned 12 enemies
+17:14:53.821  WARN   rail  Player (#0) reads KeyPressed, but Keyboard (#1) writes it later, ...
+17:14:53.821  ERROR  rail  Enemies threw and was deactivated: index out of range
+```
+
+### Your messages and Rail's
+
+Your code logs through these macros, with `std::format` arguments, from any thread:
 
 ```cpp
 RAIL_LOG("spawned {} enemies", count);
@@ -24,18 +29,76 @@ RAIL_WARN("texture {} missing", path);
 RAIL_ERROR("save failed: {}", reason);
 ```
 
+All of your messages are shown by default. A level drops the less important ones:
+
+```cpp
+Rail::SetLogLevel(Rail::LogType::Info);   // drop your RAIL_LOG details
+Rail::SetLogLevel(Rail::LogType::Warn);   // only your warnings and worse
+```
+
+Rail's own messages are tagged `rail`, and you choose them **by type**. Only its errors are shown by default
+(`Validation`, `Error`, `Fatal`); every other type is off until you turn it on:
+
+```cpp
+Rail::EnableRailLogs(Rail::LogType::Warn);                       // likely mistakes, such as a reader before its writer
+Rail::EnableRailLogs(Rail::LogType::Info);                       // hints, such as Stations that run one after the other
+Rail::EnableRailLogs(Rail::LogType::Log);                        // every detail, such as each Station being added
+Rail::EnableRailLogs(Rail::LogType::Warn, Rail::LogType::Info);  // several at once
+Rail::DisableRailLogs(Rail::LogType::Validation);                // turn a type off
+Rail::SetRailLogs({Rail::LogType::Warn, Rail::LogType::Error});  // exactly these types
+Rail::EnableAllRailLogs();                                       // everything Rail says
+Rail::ResetRailLogs();                                           // back to errors only
+bool on = Rail::IsRailLogEnabled(Rail::LogType::Warn);
+```
+
+A good setup while developing is errors plus warnings: `Rail::EnableRailLogs(Rail::LogType::Warn)`. Add `Info` when
+you're tuning the schedule.
+
+Messages that are filtered out are dropped before they're formatted, so they cost almost nothing. Asserts always print,
+whatever is turned on.
+
 | `Rail::LogType` | Used for |
 | --- | --- |
-| `Log` | general messages |
+| `Log` | details, such as each Station being added |
 | `Info` | things worth knowing, such as Stations that run one after the other |
 | `Warn` | probable mistakes, such as a reader added before its writer |
 | `Validation` | broken setups, such as reading a type nothing writes |
 | `Error` | a Station or listener threw |
 | `Fatal` | the program can't go on safely |
 
+They're ordered from least to most severe, so `SetLogLevel` lets through that type and everything after it.
+
+### Your own callback
+
+Pass `Rail::SetLogCallback` either kind of plain function or captureless lambda. Both receive only the messages that
+pass the filters.
+
+```cpp
+// the type and the text
+Rail::SetLogCallback([](Rail::LogType type, const char* text) {
+    MyEngineLog(type, text);
+});
+
+// the type, the text, and where it came from
+Rail::SetLogCallback([](const Rail::LogMessage& message) {
+    if (message.Source == Rail::LogSource::Rail)
+    {
+        MyEngineLog("rail", message.Type, message.Text);
+    }
+    else
+    {
+        MyEngineLog("game", message.Type, message.Text);
+    }
+});
+```
+
+`message.Text` is a `std::string_view` that's only valid during the call; copy it to keep it.
+
 ## What Rail checks for you
 
-On the first tick, and after Stations are added or removed, Rail checks every port and reports:
+On the first tick, and after Stations are added or removed, Rail checks every port and reports what it finds. The
+validation errors show by default; turn on `Warn` and `Info` with `Rail::EnableRailLogs` to see the warnings and the
+two hints (a write nothing reads, two writers of one type).
 
 | Message | Meaning | Fix |
 | --- | --- | --- |

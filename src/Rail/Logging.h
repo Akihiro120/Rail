@@ -1,26 +1,51 @@
 #pragma once
 #include <atomic>
 #include <cassert>
+#include <chrono>
+#include <concepts>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <format>
+#include <initializer_list>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 namespace Rail
 {
+    // from least to most severe, so levels compare with < and >
     enum class LogType
     {
         Log,
         Info,
         Warn,
-        Fatal,
         Validation,
-        Error
+        Error,
+        Fatal
     };
 
-    // A global ptr to the log callback
+    // who logged a message: your code, through RAIL_LOG and the other macros, or Rail itself
+    enum class LogSource
+    {
+        App,
+        Rail
+    };
+
+    // one message, as a LogMessageCallback receives it
+    struct LogMessage
+    {
+        LogType Type;
+        LogSource Source;
+        std::string_view Text;
+    };
+
+    // a callback that receives the type and text of every message that passes the levels
     using LogCallback = void (*)(Rail::LogType type, const char* msg);
+
+    // a callback that also receives where each message came from
+    using LogMessageCallback = void (*)(const LogMessage& message);
 
     // ANSI escape codes used for colored terminal output
     namespace Color
@@ -49,12 +74,12 @@ namespace Rail
             return Color::Green;
         case LogType::Warn:
             return Color::Yellow;
-        case LogType::Fatal:
-            return Color::WhiteOnRed;
         case LogType::Validation:
             return Color::Magenta;
         case LogType::Error:
             return Color::BoldRed;
+        case LogType::Fatal:
+            return Color::WhiteOnRed;
         }
         return Color::Reset;
     }
@@ -70,12 +95,12 @@ namespace Rail
             return "INFO ";
         case LogType::Warn:
             return "WARN ";
-        case LogType::Fatal:
-            return "FATAL";
         case LogType::Validation:
             return "VALID";
         case LogType::Error:
             return "ERROR";
+        case LogType::Fatal:
+            return "FATAL";
         }
         return "?????";
     }
@@ -83,69 +108,196 @@ namespace Rail
     namespace Internal
     {
         inline std::atomic<LogCallback> s_LogCallback = nullptr;
+        inline std::atomic<LogMessageCallback> s_LogMessageCallback = nullptr;
         inline std::mutex s_LogMutex;
+
+        inline constexpr unsigned LogTypeBit(LogType type)
+        {
+            return 1u << static_cast<unsigned>(type);
+        }
+
+        // Rail's own messages print only if their type is in this set: by default the errors, nothing else
+        inline constexpr unsigned DefaultRailLogTypes =
+            LogTypeBit(LogType::Validation) | LogTypeBit(LogType::Error) | LogTypeBit(LogType::Fatal);
+
+        // the lowest type of your messages that is passed on, and the set of Rail's types that are
+        inline std::atomic<LogType> s_AppLevel = LogType::Log;
+        inline std::atomic<unsigned> s_RailTypes = DefaultRailLogTypes;
+
+        // only one callback is used at a time; setting either kind replaces the other
         inline void SetLogCallback(LogCallback callback)
         {
+            s_LogMessageCallback.store(nullptr);
             s_LogCallback.store(callback);
+        }
+
+        inline void SetLogCallback(LogMessageCallback callback)
+        {
+            s_LogCallback.store(nullptr);
+            s_LogMessageCallback.store(callback);
+        }
+
+        inline void SetLogCallback(std::nullptr_t)
+        {
+            s_LogCallback.store(nullptr);
+            s_LogMessageCallback.store(nullptr);
+        }
+
+        inline bool HasLogCallback()
+        {
+            return s_LogCallback.load() != nullptr || s_LogMessageCallback.load() != nullptr;
+        }
+
+        inline bool PassesLevel(LogType type, LogSource source)
+        {
+            if (source == LogSource::Rail)
+            {
+                return (s_RailTypes.load(std::memory_order_relaxed) & LogTypeBit(type)) != 0;
+            }
+
+            return type >= s_AppLevel.load(std::memory_order_relaxed);
+        }
+
+        // checks the level before formatting, so a filtered message costs almost nothing. `always` is for asserts,
+        // which print whatever the level
+        template <typename... Args>
+        inline void Log(LogType type, LogSource source, bool always, std::format_string<Args...> fmt, Args&&... args)
+        {
+            if (!HasLogCallback() || (!always && !PassesLevel(type, source)))
+            {
+                return;
+            }
+
+            // INFO: message may outlive temporary given to the callback
+            std::string message = std::format(fmt, std::forward<Args>(args)...);
+
+            std::lock_guard<std::mutex> lock(s_LogMutex);
+            if (LogMessageCallback callback = s_LogMessageCallback.load(std::memory_order_acquire))
+            {
+                callback(LogMessage{.Type = type, .Source = source, .Text = message});
+            }
+            else if (LogCallback callback = s_LogCallback.load(std::memory_order_acquire))
+            {
+                callback(type, message.c_str());
+            }
         }
     }
 
-    // ready-made callback that prints colored output to the terminal
-    // (warnings and worse go to stderr, everything else to stdout)
-    inline void ColoredConsoleLogCallback(LogType type, const char* msg)
+    // the lowest type of your own messages that is passed on; lower ones are dropped. the default, LogType::Log, keeps
+    // everything
+    inline void SetLogLevel(LogType level)
     {
-        const bool isProblem =
-            type == LogType::Warn || type == LogType::Error || type == LogType::Fatal || type == LogType::Validation;
+        Internal::s_AppLevel.store(level);
+    }
+
+    // Rail's own messages are printed by type. by default only its errors are (Validation, Error and Fatal); these opt
+    // in to or out of the rest: Warn for likely mistakes, Info for hints about the schedule, Log for every detail
+    template <std::same_as<LogType>... Types>
+    inline void EnableRailLogs(Types... types)
+    {
+        Internal::s_RailTypes.fetch_or((Internal::LogTypeBit(types) | ... | 0u));
+    }
+
+    template <std::same_as<LogType>... Types>
+    inline void DisableRailLogs(Types... types)
+    {
+        Internal::s_RailTypes.fetch_and(~(Internal::LogTypeBit(types) | ... | 0u));
+    }
+
+    // exactly these types of Rail's messages are printed
+    inline void SetRailLogs(std::initializer_list<LogType> types)
+    {
+        unsigned bits = 0;
+        for (LogType type : types)
+        {
+            bits |= Internal::LogTypeBit(type);
+        }
+        Internal::s_RailTypes.store(bits);
+    }
+
+    inline void EnableAllRailLogs()
+    {
+        EnableRailLogs(LogType::Log, LogType::Info, LogType::Warn, LogType::Validation, LogType::Error, LogType::Fatal);
+    }
+
+    // back to printing only Rail's errors
+    inline void ResetRailLogs()
+    {
+        Internal::s_RailTypes.store(Internal::DefaultRailLogTypes);
+    }
+
+    inline bool IsRailLogEnabled(LogType type)
+    {
+        return (Internal::s_RailTypes.load() & Internal::LogTypeBit(type)) != 0;
+    }
+
+    // ready-made callback that prints to the terminal: a timestamp, the type, and the message, with Rail's own messages
+    // tagged "rail". warnings and worse are colored and go to stderr, everything else to stdout in the terminal's color
+    inline void ColoredConsoleLogCallback(const LogMessage& message)
+    {
+        const bool isProblem = message.Type >= LogType::Warn;
         std::FILE* stream = isProblem ? stderr : stdout;
+
+        // local time, to the millisecond
+        auto now = std::chrono::system_clock::now();
+        std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+        long long millis = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &seconds);
+#else
+        localtime_r(&seconds, &local);
+#endif
 
         std::fprintf(
             stream,
-            "%s[%s]%s %s%s%s\n",
-            GetLogTypeColor(type),
-            GetLogTypeName(type),
+            "%s%02d:%02d:%02d.%03lld%s  %s%s%s%s  %s%s%.*s%s\n",
+            Color::Gray,
+            local.tm_hour,
+            local.tm_min,
+            local.tm_sec,
+            millis,
             Color::Reset,
-            GetLogTypeColor(type),
-            msg,
+            Color::Bold,
+            GetLogTypeColor(message.Type),
+            GetLogTypeName(message.Type),
+            Color::Reset,
+            message.Source == LogSource::Rail ? "\x1b[90mrail\x1b[0m  " : "",
+            isProblem ? GetLogTypeColor(message.Type) : "",
+            static_cast<int>(message.Text.size()),
+            message.Text.data(),
             Color::Reset
         );
         std::fflush(stream);
     }
 
-    // log to the callback supplied above
+    // log to the callback supplied above, as one of your own messages
     template <typename... Args>
     inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
-        // check if the log callback is valid, if not then dont do anything
-        if (!Internal::s_LogCallback)
-        {
-            return;
-        }
-
-        // INFO: message may outlive temporary given to the callback
-        std::string message = std::format(fmt, std::forward<Args>(args)...);
-
-        std::lock_guard<std::mutex> lock(Internal::s_LogMutex);
-        auto callback = Internal::s_LogCallback.load(std::memory_order_acquire);
-
-        // 2. Check for null and invoke the local copy
-        if (callback)
-        {
-            (*callback)(type, message.c_str());
-        }
+        Internal::Log<Args...>(type, LogSource::App, false, fmt, std::forward<Args>(args)...);
     }
 
-    // sets the process-wide callback that receives every log message
+    // sets the process-wide callback that receives every message that passes the levels
     inline void SetLogCallback(LogCallback callback)
     {
         Internal::SetLogCallback(callback);
-        if (callback)
-        {
-            Log(LogType::Info, "Enabled log callback");
-        }
+        Internal::Log(LogType::Info, LogSource::Rail, false, "Enabled log callback");
+    }
+
+    inline void SetLogCallback(LogMessageCallback callback)
+    {
+        Internal::SetLogCallback(callback);
+        Internal::Log(LogType::Info, LogSource::Rail, false, "Enabled log callback");
+    }
+
+    inline void SetLogCallback(std::nullptr_t)
+    {
+        Internal::SetLogCallback(nullptr);
     }
 }
 
-#define RAIL_ASSERT_LOG_CALLBACK() assert(::Rail::Internal::s_LogCallback)
+#define RAIL_ASSERT_LOG_CALLBACK() assert(::Rail::Internal::HasLogCallback())
 
 #ifdef NDEBUG
 #define RAIL_ASSERT(x, ...)                                                                                            \
@@ -154,21 +306,33 @@ namespace Rail
     } while (0)
 #else
 // _Exit rather than exit: an assert can fire on several worker threads at once, and exit run twice, or while other
-// threads still use the globals it destroys, can crash instead of exiting
+// threads still use the globals it destroys, can crash instead of exiting. the message prints whatever the level
 #define RAIL_ASSERT(x, ...)                                                                                            \
     do                                                                                                                 \
     {                                                                                                                  \
         if (!(x))                                                                                                      \
         {                                                                                                              \
-            ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__);                                                     \
+            ::Rail::Internal::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, true, __VA_ARGS__);            \
             std::_Exit(EXIT_FAILURE);                                                                                  \
         }                                                                                                              \
     } while (0)
 #endif
 
+// your own messages
 #define RAIL_LOG(...) ::Rail::Log(::Rail::LogType::Log, __VA_ARGS__)
 #define RAIL_INFO(...) ::Rail::Log(::Rail::LogType::Info, __VA_ARGS__)
 #define RAIL_WARN(...) ::Rail::Log(::Rail::LogType::Warn, __VA_ARGS__)
 #define RAIL_FATAL(...) ::Rail::Log(::Rail::LogType::Fatal, __VA_ARGS__)
 #define RAIL_VALIDATION(...) ::Rail::Log(::Rail::LogType::Validation, __VA_ARGS__)
 #define RAIL_ERROR(...) ::Rail::Log(::Rail::LogType::Error, __VA_ARGS__)
+
+// Rail's own messages, filtered by EnableRailLogs and the functions next to it
+#define RAIL_INTERNAL_LOG(...) ::Rail::Internal::Log(::Rail::LogType::Log, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_INFO(...) ::Rail::Internal::Log(::Rail::LogType::Info, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_WARN(...) ::Rail::Internal::Log(::Rail::LogType::Warn, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_VALIDATION(...)                                                                                  \
+    ::Rail::Internal::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_ERROR(...)                                                                                       \
+    ::Rail::Internal::Log(::Rail::LogType::Error, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_FATAL(...)                                                                                       \
+    ::Rail::Internal::Log(::Rail::LogType::Fatal, ::Rail::LogSource::Rail, false, __VA_ARGS__)
