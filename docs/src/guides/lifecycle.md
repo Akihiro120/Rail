@@ -30,7 +30,7 @@ logged, and `AddStation` returns `nullptr`.
 Changes it made through `Mutable()` or to its own `RAIL_DATA` before throwing are **not** undone; Rail can only roll
 back what goes through its ports.
 
-To bring the Station back, call `Activate()` on it.
+To bring the Station back, call `station->Self.Activate()`.
 
 **From `OnDetach`:** the error is logged, and the next Station is still detached.
 
@@ -55,3 +55,21 @@ These are asserts, checked only in debug builds:
 - `Single()` when there isn't exactly one event;
 - an index past the end of a port;
 - removing a Station during a tick, or ticking from a listener.
+
+## Before the program stops
+
+When Rail stops the program, for any of the reasons above, it logs the reason first, whatever the log levels, then
+calls your **fatal handler** if you set one, then exits with `EXIT_FAILURE`:
+
+```cpp
+Rail::SetFatalHandler([](const char* reason) {
+    FlushLogFiles();
+    WriteCrashReport(reason);
+});
+```
+
+- The program ends when the handler returns; it can't keep the program running. It's the place to save what you need,
+  or to break into a debugger.
+- It runs once, even if several threads fail at the same moment; the others wait for the program to end.
+- If the handler fails itself, the program ends at once instead of hanging.
+- Use a plain function or a lambda that captures nothing. `Rail::SetFatalHandler(nullptr)` removes it.

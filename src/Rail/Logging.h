@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace Rail
 {
@@ -302,6 +303,53 @@ namespace Rail
     {
         SetLogCallback(ColoredConsoleLogCallback);
     }
+
+    // called when Rail has to stop the program, with the reason: a failed assert in a debug build, or a second
+    // Rail::Network. the message has already been logged. the program ends when the handler returns, so it's the place
+    // to flush logs, write a crash report or break into a debugger
+    using FatalHandler = void (*)(const char* message);
+
+    namespace Detail
+    {
+        inline std::atomic<FatalHandler> s_FatalHandler = nullptr;
+        inline std::atomic<bool> s_Failing = false;
+        inline thread_local bool t_Failing = false;
+
+        // logs the reason, runs the fatal handler once, and ends the program. _Exit rather than exit: several worker
+        // threads can fail at once, and exit run twice, or while other threads still use the globals it destroys, can
+        // crash instead of exiting
+        [[noreturn]] inline void Fail(LogType type, const std::string& message)
+        {
+            // a failure inside the handler itself ends the program at once
+            if (t_Failing)
+            {
+                std::_Exit(EXIT_FAILURE);
+            }
+            t_Failing = true;
+
+            // the first thread to fail handles it; others failing at the same time wait for it to end the program
+            if (s_Failing.exchange(true))
+            {
+                for (;;)
+                {
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                }
+            }
+
+            Log(type, LogSource::Rail, true, "{}", message);
+            if (FatalHandler handler = s_FatalHandler.load())
+            {
+                handler(message.c_str());
+            }
+            std::_Exit(EXIT_FAILURE);
+        }
+    }
+
+    // sets the function called before Rail stops the program; nullptr for none, which is the default
+    inline void SetFatalHandler(FatalHandler handler)
+    {
+        Detail::s_FatalHandler.store(handler);
+    }
 }
 
 #define RAIL_ASSERT_LOG_CALLBACK() assert(::Rail::Detail::HasLogCallback())
@@ -312,15 +360,13 @@ namespace Rail
     {                                                                                                                  \
     } while (0)
 #else
-// _Exit rather than exit: an assert can fire on several worker threads at once, and exit run twice, or while other
-// threads still use the globals it destroys, can crash instead of exiting. the message prints whatever the level
+// a failed assert logs its message whatever the levels, runs the fatal handler and ends the program
 #define RAIL_ASSERT(x, ...)                                                                                            \
     do                                                                                                                 \
     {                                                                                                                  \
         if (!(x))                                                                                                      \
         {                                                                                                              \
-            ::Rail::Detail::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, true, __VA_ARGS__);            \
-            std::_Exit(EXIT_FAILURE);                                                                                  \
+            ::Rail::Detail::Fail(::Rail::LogType::Validation, std::format(__VA_ARGS__));                               \
         }                                                                                                              \
     } while (0)
 #endif

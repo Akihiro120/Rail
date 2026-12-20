@@ -57,7 +57,7 @@ namespace
     public:
         void OnAttach() override
         {
-            Deactivate();
+            Self.Deactivate();
         }
 
         void OnTick(Rail::TickContext tick) override
@@ -136,7 +136,7 @@ TEST_F(TickContextTest, TickKeepsCountingWhileStationIsInactive)
         void OnTick(Rail::TickContext tick) override
         {
             Observed::Contexts.push_back(Recorded{.Station = 'P', .Context = tick});
-            Deactivate();
+            Self.Deactivate();
         }
     };
 

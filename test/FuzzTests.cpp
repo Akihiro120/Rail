@@ -534,13 +534,13 @@ namespace
     public:
         FuzzResources()
         {
-            AddRequestHandler(&FuzzResources::Store);
+            Requests.Handle(&FuzzResources::Store);
         }
 
     private:
         void Store(StoreResource&& store)
         {
-            Set(FuzzResourceId(store.Key), FuzzResource{store.Value});
+            Storage.Set(FuzzResourceId(store.Key), FuzzResource{store.Value});
         }
     };
 
@@ -817,13 +817,13 @@ namespace
                     }
                     else if (action.What == Action::Kind::Remove)
                     {
-                        removedActive[action.Station] = station->IsActive();
+                        removedActive[action.Station] = station->Self.IsActive();
                         network.RemoveStation(station);
                         registry[action.Station] = nullptr;
                     }
                     else
                     {
-                        station->Toggle();
+                        station->Self.Toggle();
                     }
                 }
                 network.Tick(0.0);
@@ -832,7 +832,7 @@ namespace
             removedActive.resize(registry.size(), -1);
             for (std::size_t i = 0; i < registry.size(); i++)
             {
-                active.push_back(registry[i] ? registry[i]->IsActive() : removedActive[i] == 1);
+                active.push_back(registry[i] ? registry[i]->Self.IsActive() : removedActive[i] == 1);
             }
         }
         // the network is destroyed, so every station has written its data in OnDetach

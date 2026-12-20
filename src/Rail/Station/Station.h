@@ -5,6 +5,7 @@
 #include "Rail/Station/TickContext.h"
 #include <concepts>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace Rail
@@ -20,6 +21,51 @@ namespace Rail
     {
         Allow,
         Deny
+    };
+
+    // what Rail keeps for every Station: its name, and whether it ticks. a Station reaches it as Self, and anything
+    // holding a Station as station->Self
+    class StationSelf
+    {
+        friend class Network;
+
+    public:
+        StationSelf() = default;
+
+        // it belongs to its Station, so it can't be copied away from it
+        StationSelf(const StationSelf&) = delete;
+        StationSelf& operator=(const StationSelf&) = delete;
+
+        // the Station's type name, such as "Game::Enemies"
+        std::string_view Name() const
+        {
+            return m_Name;
+        }
+
+        // whether it ticks. a Station that throws is deactivated for you
+        bool IsActive() const
+        {
+            return m_Active;
+        }
+
+        void Activate()
+        {
+            m_Active = true;
+        }
+
+        void Deactivate()
+        {
+            m_Active = false;
+        }
+
+        void Toggle()
+        {
+            m_Active = !m_Active;
+        }
+
+    private:
+        std::string_view m_Name;
+        bool m_Active = true;
     };
 
     class Station
@@ -59,20 +105,15 @@ namespace Rail
         virtual void OnDetach();
         virtual void OnTick(TickContext tick);
 
-        bool IsActive() const;
-        void Deactivate();
-        void Activate();
-        void Toggle();
-        void CreateAccessMap();
-
-        std::string_view Name() const;
+        // Rail's built-in state for this Station: Self.Name(), Self.IsActive(), Self.Activate(), Self.Deactivate(),
+        // Self.Toggle()
+        StationSelf Self;
 
     private:
+        void CreateAccessMap();
         void CommitChanges();
         void RollbackChanges();
 
-        std::string_view m_Name;
-        bool m_Active = true;
         EventStore* m_EventStore = nullptr;
 
         std::vector<PortBase*> m_Ports;

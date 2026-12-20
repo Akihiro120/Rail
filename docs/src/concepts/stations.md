@@ -58,7 +58,8 @@ first tick or between ticks.
 
 ## Active or not
 
-`Activate()`, `Deactivate()` and `Toggle()` switch a Station on and off, and `IsActive()` tells you which it is. An
+`Self.Activate()`, `Self.Deactivate()` and `Self.Toggle()` switch a Station on and off, and `Self.IsActive()` tells you
+which it is; from outside the Station, use `station->Self`. An
 inactive Station keeps its data and its place in the order, but doesn't tick. A Station that throws from `OnTick` is
 deactivated for you; see [Lifecycle and errors](../guides/lifecycle.md).
 

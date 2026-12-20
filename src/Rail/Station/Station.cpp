@@ -19,31 +19,6 @@ namespace Rail
     {
     }
 
-    bool Station::IsActive() const
-    {
-        return m_Active;
-    }
-
-    void Station::Deactivate()
-    {
-        m_Active = false;
-    }
-
-    void Station::Activate()
-    {
-        m_Active = true;
-    }
-
-    void Station::Toggle()
-    {
-        m_Active = !m_Active;
-    }
-
-    std::string_view Station::Name() const
-    {
-        return m_Name;
-    }
-
     void Station::CommitChanges()
     {
         // commit its changes

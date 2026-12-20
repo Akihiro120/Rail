@@ -25,8 +25,8 @@ class Palette : public Rail::ResourceStation<Colour>
 {
     void OnAttach() override
     {
-        Set(ResourceId("red"), Colour{1, 0, 0});
-        Set(ResourceId("sky"), Colour{0.4f, 0.6f, 1});
+        Storage.Set(Rail::Id<Colour>("red"), Colour{1, 0, 0});
+        Storage.Set(Rail::Id<Colour>("sky"), Colour{0.4f, 0.6f, 1});
     }
 };
 ```
@@ -65,7 +65,7 @@ class Sky : public Rail::Station
 
 `Rail::Id<Colour>("sky")` hashes the name, so every Station computes the same id for the same name without asking
 anyone, and lookups compare integers. The resource type is part of the id, so a colour's id can't be used to look up
-a texture: that's a compile error. Inside a resource station, `ResourceId("sky")` is the same thing, shorter. A
+a texture: that's a compile error. A
 resource made at runtime can be named the same way: `Rail::Id<Texture>(std::format("shadowmap/{}", light))`.
 
 An id is only a number, but in debug builds it also remembers its name, so it can be printed:
@@ -108,8 +108,8 @@ class Textures : public Rail::ResourceStation<Texture>
 public:
     Textures()
     {
-        AddRequestHandler(&Textures::Load);
-        AddRequestHandler(&Textures::Unload);
+        Requests.Handle(&Textures::Load);
+        Requests.Handle(&Textures::Unload);
     }
 
 private:
@@ -120,7 +120,7 @@ private:
 
     void Unload(const UnloadTexture& request)
     {
-        Remove(request.Id);
+        Storage.Remove(request.Id);
     }
 
     TextureLoader m_Loader;
@@ -133,8 +133,8 @@ m_Textures.Request(LoadTexture{"rock.png"});
 ```
 
 - The request type comes from the handler's parameter, which can be taken by value, by `const&` or by `&&`.
-- Lambdas work too: `AddRequestHandler([this](const UnloadTexture& request) { Remove(request.Id); });`.
-- A generic lambda has no type to read, so name it: `AddRequestHandler<UnloadTexture>([](const auto& request) {...});`.
+- Lambdas work too: `Requests.Handle([this](const UnloadTexture& request) { Storage.Remove(request.Id); });`.
+- A generic lambda has no type to read, so name it: `Requests.Handle<UnloadTexture>([](const auto& request) {...});`.
 - Add handlers in the constructor or `OnAttach`, one per request type.
 - A resource station with no handlers takes no requests; sending it one asserts in debug builds, and is dropped with an
   error in release builds.
@@ -148,28 +148,29 @@ void OnAfterTick() override
 {
     for (LoadedImage& image : m_Loader.TakeFinished())
     {
-        Set(ResourceId(image.Path), Upload(image));
+        Storage.Set(Rail::Id<Texture>(image.Path), Upload(image));
     }
 }
 ```
 
 ## Opt in: your own storage
 
-The built-in storage is a hash map with `Set(id, resource)`, `Remove(id)`, `Get(id)` (to change one) and `All()`. To
+The built-in storage is `Storage`: `Storage.Set(id, resource)`, `Storage.Remove(id)`, `Storage.Get(id)` (to change one),
+`Storage.Find(id)`, `Storage.Contains(id)`, `Storage.Size()`, `Storage.Empty()` and `Storage.All()`. To
 keep resources your own way (an array, a pool, a cache that evicts), override `Find` and store them however you like:
 
 ```cpp
 class Meshes : public Rail::ResourceStation<Mesh>
 {
 public:
-    const Mesh* Find(ResourceId id) const override
+    const Mesh* Find(Rail::Id<Mesh> id) const override
     {
         auto slot = m_Slots.find(id);
         return slot == m_Slots.end() ? nullptr : &m_Pool[slot->second];
     }
 
 private:
-    std::unordered_map<ResourceId, std::size_t> m_Slots;
+    std::unordered_map<Rail::Id<Mesh>, std::size_t> m_Slots;
     std::vector<Mesh> m_Pool;
 };
 ```
@@ -201,14 +202,14 @@ class Materials : public Rail::ResourceStation<Material>
 public:
     Materials()
     {
-        AddRequestHandler(&Materials::Make);
+        Requests.Handle(&Materials::Make);
     }
 
 private:
     void Make(MakeMaterial&& request)
     {
-        Set(ResourceId(request.Name), Material{});
-        m_Waiting[ResourceId(request.Name)] = Rail::Id<Texture>(request.TexturePath);
+        Storage.Set(Rail::Id<Material>(request.Name), Material{});
+        m_Waiting[Rail::Id<Material>(request.Name)] = Rail::Id<Texture>(request.TexturePath);
         m_Textures.Request(LoadTexture{request.TexturePath});
     }
 
@@ -218,14 +219,14 @@ private:
             const Texture* texture = m_Textures.Find(waiting.second);
             if (texture)
             {
-                Get(waiting.first)->Albedo = texture;
+                Storage.Get(waiting.first)->Albedo = texture;
             }
             return texture != nullptr;
         });
     }
 
     RAIL_RESOURCES(m_Textures, Texture);
-    std::unordered_map<ResourceId, Rail::Id<Texture>> m_Waiting;
+    std::unordered_map<Rail::Id<Material>, Rail::Id<Texture>> m_Waiting;
 };
 ```
 

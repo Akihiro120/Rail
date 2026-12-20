@@ -27,9 +27,10 @@ Only one `Network` can exist at a time.
 | `virtual void OnAttach()` | once, after the Station is added |
 | `virtual void OnTick(TickContext tick)` | every tick while active |
 | `virtual void OnDetach()` | once, when removed or when the network is destroyed |
-| `void Activate()`, `Deactivate()`, `Toggle()` | switch ticking on and off |
-| `bool IsActive() const` | whether it ticks |
-| `std::string_view Name() const` | the Station's type name |
+| `Self` | Rail's built-in state for the Station, `station->Self` from outside |
+| `Self.Activate()`, `Self.Deactivate()`, `Self.Toggle()` | switch ticking on and off |
+| `Self.IsActive()` | whether it ticks |
+| `Self.Name()` | the Station's type name |
 | `RAIL_MAIN_THREADED()` | inside the class: always run on the thread that calls `Tick` |
 
 ## Resources
@@ -37,14 +38,15 @@ Only one `Network` can exist at a time.
 | Name | Does |
 | --- | --- |
 | `Rail::Id<T>("name")` | the id of a resource of type `T`: a compile-time hash of its name, usable as an `unordered_map` key; ids of different types don't mix |
-| `ResourceId("name")` | inside a resource station: the same as `Rail::Id<T>("name")` for its own `T` |
 | `id.Name()`, `std::format("{}", id)` | the name it was made from, in debug builds; release builds print the hash |
 | `Rail::ResourceStation<T>` | base of a Station that owns every `T`; one per type |
-| `Set(id, resource)`, `Remove(id)`, `Get(id)`, `All()` | in a resource station: the built-in storage, changed only between ticks |
-| `AddRequestHandler(handler)` | in a resource station: opt in to requests of the handler's parameter type |
-| `AddRequestHandler<R>(handler)` | the same, with the type written out, for generic lambdas |
+| `Storage.Set(id, resource)`, `Storage.Remove(id)`, `Storage.Get(id)` | in a resource station: the built-in storage, changed only between ticks |
+| `Storage.Find(id)`, `Storage.Contains(id)`, `Storage.Size()`, `Storage.Empty()`, `Storage.All()` | reading the built-in storage |
+| `Requests.Handle(handler)` | in a resource station: opt in to requests of the handler's parameter type |
+| `Requests.Handle<R>(handler)` | the same, with the type written out, for generic lambdas |
+| `Requests.Handles<R>()` | whether it handles requests of type `R` |
 | `void OnAfterTick() override` | in a resource station: optional, after each tick's requests, while nothing else runs |
-| `const T* Find(ResourceId) const override` | in a resource station: optional, to keep resources in your own storage |
+| `const T* Find(Rail::Id<T>) const override` | in a resource station: optional, to keep resources in your own storage |
 | `RAIL_RESOURCES(name, T)` | in any Station: `Rail::Resources<T> name{this}` |
 | `Find(id)`, `Contains(id)` | look a resource up; `nullptr` or `false` if it doesn't exist |
 | `Request(request)` | send a request, handled after this tick |
@@ -144,5 +146,6 @@ Only one `Network` can exist at a time.
 | `Rail::IsRailLogEnabled(type)` | whether that type of Rail's messages is shown |
 | `RAIL_LOG`, `RAIL_INFO`, `RAIL_WARN`, `RAIL_ERROR` | log your own messages with `std::format` arguments, from any thread |
 | `Rail::LogType` | `Log`, `Info`, `Warn`, `Validation`, `Error`, `Fatal`, from least to most severe |
+| `Rail::SetFatalHandler(fn)` | `void(const char* reason)`, called once before Rail stops the program; `nullptr` for none |
 | `Rail::LogSource` | `App` for your messages, `Rail` for Rail's own |
 | `Rail::LogMessage` | `Type`, `Source` and `Text` (a `std::string_view`, valid during the callback) |

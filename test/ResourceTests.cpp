@@ -59,8 +59,8 @@ namespace ResourceCheck
     public:
         Textures()
         {
-            AddRequestHandler(&Textures::Load);
-            AddRequestHandler(
+            Requests.Handle(&Textures::Load);
+            Requests.Handle(
                 [this](const UnloadTexture& unload)
                 {
                     Seen::Calls.push_back("unload");
@@ -69,7 +69,7 @@ namespace ResourceCheck
             );
         }
 
-        const Texture* Find(ResourceId id) const override
+        const Texture* Find(Rail::Id<Texture> id) const override
         {
             auto it = m_Textures.find(id);
             return it == m_Textures.end() ? nullptr : &it->second;
@@ -84,7 +84,7 @@ namespace ResourceCheck
                 throw std::runtime_error("bad width");
             }
 
-            m_Textures[ResourceId(load.Name)] = Texture{.Name = load.Name, .Width = load.Width};
+            m_Textures[Rail::Id<Texture>(load.Name)] = Texture{.Name = load.Name, .Width = load.Width};
             m_Loaded.Emit({.Name = load.Name});
         }
 
@@ -94,7 +94,7 @@ namespace ResourceCheck
         }
 
         RAIL_WRITE(m_Loaded, TextureLoaded);
-        std::unordered_map<ResourceId, Texture> m_Textures;
+        std::unordered_map<Rail::Id<Texture>, Texture> m_Textures;
     };
 
     // a second provider of the same type, which must be rejected
@@ -122,14 +122,14 @@ namespace ResourceCheck
     public:
         Materials()
         {
-            AddRequestHandler(&Materials::Make);
+            Requests.Handle(&Materials::Make);
         }
 
     private:
         void Make(MakeMaterial&& make)
         {
-            Set(ResourceId(make.Name), Material{.Name = make.Name});
-            m_Waiting[ResourceId(make.Name)] = make.Texture;
+            Storage.Set(Rail::Id<Material>(make.Name), Material{.Name = make.Name});
+            m_Waiting[Rail::Id<Material>(make.Name)] = make.Texture;
             m_Textures.Request(LoadTexture{.Name = make.Texture, .Width = 64});
         }
 
@@ -143,7 +143,7 @@ namespace ResourceCheck
                     const Texture* texture = m_Textures.Find(Rail::Id<Texture>(entry.second));
                     if (texture)
                     {
-                        Get(entry.first)->Albedo = texture;
+                        Storage.Get(entry.first)->Albedo = texture;
                     }
                     return texture != nullptr;
                 }
@@ -151,7 +151,7 @@ namespace ResourceCheck
         }
 
         RAIL_RESOURCES(m_Textures, Texture);
-        std::unordered_map<ResourceId, std::string> m_Waiting;
+        std::unordered_map<Rail::Id<Material>, std::string> m_Waiting;
     };
 
     // ---- users ----
@@ -325,7 +325,7 @@ namespace ResourceCheck
     public:
         Blobs()
         {
-            AddRequestHandler([this](StoreBlob store) { Set(ResourceId(store.Name), Blob{.Bytes = std::move(store.Bytes)}); });
+            Requests.Handle([this](StoreBlob store) { Storage.Set(Rail::Id<Blob>(store.Name), Blob{.Bytes = std::move(store.Bytes)}); });
         }
     };
 
@@ -360,8 +360,8 @@ namespace ResourceCheck
     {
         void OnAttach() override
         {
-            Set(ResourceId("red"), Colour{0xFF0000});
-            Set(ResourceId("blue"), Colour{0x0000FF});
+            Storage.Set(Rail::Id<Colour>("red"), Colour{0xFF0000});
+            Storage.Set(Rail::Id<Colour>("blue"), Colour{0x0000FF});
         }
     };
 
@@ -401,8 +401,8 @@ namespace ResourceCheck
     public:
         Echoes()
         {
-            AddRequestHandler(&Echoes::Hear);
-            AddRequestHandler<Whisper>([](const auto& whisper) { Seen::Calls.push_back("whisper " + whisper.Text); });
+            Requests.Handle(&Echoes::Hear);
+            Requests.Handle<Whisper>([](const auto& whisper) { Seen::Calls.push_back("whisper " + whisper.Text); });
         }
 
     private:
@@ -658,7 +658,7 @@ TEST_F(ResourceTest, RequestsFromAStationThatThrowsAreDropped)
     EXPECT_EQ(Seen::Calls, (std::vector<std::string>{"update textures"}));
 
     // switched back on, it requests again, and the request from the tick it threw is still gone
-    station->Activate();
+    station->Self.Activate();
     network.Tick(0.0);
     EXPECT_EQ(Seen::Calls, (std::vector<std::string>{"update textures", "load later", "update textures"}));
 }
@@ -760,7 +760,7 @@ TEST_F(ResourceTest, RequestsToAnInactiveResourceStationAreDropped)
 {
     Textures* textures = network.AddStation<Textures>();
     network.AddStation<TextureUser<1>>("rock");
-    textures->Deactivate();
+    textures->Self.Deactivate();
 
     network.Tick(0.0);
     EXPECT_EQ(Seen::Calls, (std::vector<std::string>{"tick 0 rock: missing"}));
@@ -810,8 +810,8 @@ namespace ResourceCheck
     public:
         TwiceAccepted()
         {
-            AddRequestHandler([](const Shout&) {});
-            AddRequestHandler([](Shout) {});
+            Requests.Handle([](const Shout&) {});
+            Requests.Handle([](Shout) {});
         }
     };
 

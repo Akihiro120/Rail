@@ -278,7 +278,7 @@ TEST_F(NetworkTest, InactiveStationsDoNotTick)
     public:
         void OnAttach() override
         {
-            Deactivate();
+            Self.Deactivate();
         }
 
         void OnTick(Rail::TickContext tick) override

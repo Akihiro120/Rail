@@ -174,24 +174,24 @@ namespace
 TEST_F(StationTest, StationsAreActiveByDefault)
 {
     Reader station;
-    EXPECT_TRUE(station.IsActive());
+    EXPECT_TRUE(station.Self.IsActive());
 }
 
 TEST_F(StationTest, ActivationControls)
 {
     Reader station;
 
-    station.Deactivate();
-    EXPECT_FALSE(station.IsActive());
+    station.Self.Deactivate();
+    EXPECT_FALSE(station.Self.IsActive());
 
-    station.Activate();
-    EXPECT_TRUE(station.IsActive());
+    station.Self.Activate();
+    EXPECT_TRUE(station.Self.IsActive());
 
-    station.Toggle();
-    EXPECT_FALSE(station.IsActive());
+    station.Self.Toggle();
+    EXPECT_FALSE(station.Self.IsActive());
 
-    station.Toggle();
-    EXPECT_TRUE(station.IsActive());
+    station.Self.Toggle();
+    EXPECT_TRUE(station.Self.IsActive());
 }
 
 TEST_F(StationTest, EventsProducedOnAttachAreDispatchedOnFirstTick)

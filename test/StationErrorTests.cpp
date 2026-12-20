@@ -293,13 +293,13 @@ TEST_P(StationError, ThrowingStationIsInactiveAndCanBeReactivated)
     ASSERT_NE(station, nullptr);
 
     TickN(network, 1);
-    EXPECT_FALSE(station->IsActive());
+    EXPECT_FALSE(station->Self.IsActive());
 
     // it only threw on tick 0, so once reactivated it runs again
-    station->Activate();
+    station->Self.Activate();
     TickN(network, 2);
 
-    EXPECT_TRUE(station->IsActive());
+    EXPECT_TRUE(station->Self.IsActive());
     EXPECT_EQ(thrower.load(), 3);
     EXPECT_EQ(logs.Count(Rail::LogType::Error), 1);
 }

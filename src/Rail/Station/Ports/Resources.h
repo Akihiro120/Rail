@@ -152,9 +152,9 @@ namespace Rail
             RAIL_ASSERT(p_Station->m_EventStore, "Request called before OnAttach?");
             RAIL_ASSERT(!Detail::t_InParallelLoop, "Request called inside a parallel loop");
             RAIL_ASSERT(
-                m_Provider == nullptr || m_Provider->Accepts(typeid(Type)),
+                m_Provider == nullptr || m_Provider->Requests.Accepts(typeid(Type)),
                 "{} has no request handler for {}; add one with AddRequestHandler",
-                m_Provider->Name(),
+                m_Provider->Self.Name(),
                 Detail::TypeName<Type>()
             );
 

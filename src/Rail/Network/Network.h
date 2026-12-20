@@ -103,11 +103,11 @@ namespace Rail
                 {
                     // run OnAttach for newly added stations
                     station->m_EventStore = &m_EventStore;
-                    station->m_Name = Detail::TypeName<T>();
+                    station->Self.m_Name = Detail::TypeName<T>();
 
                     if constexpr (IsMainThreaded<T>)
                     {
-                        RAIL_INTERNAL_LOG("{} runs on the main thread", station->m_Name);
+                        RAIL_INTERNAL_LOG("{} runs on the main thread", station->Self.m_Name);
                         station->m_MainThreaded = true;
                     }
 
@@ -127,7 +127,7 @@ namespace Rail
                 {
                     // We failed to create and attach the station, discard all staged at this point
                     station->RollbackChanges();
-                    RAIL_INTERNAL_ERROR("{} threw in OnAttach and was not added: {}", station->m_Name, e.what());
+                    RAIL_INTERNAL_ERROR("{} threw in OnAttach and was not added: {}", station->Self.m_Name, e.what());
 
                     return nullptr;
                 }
@@ -167,7 +167,7 @@ namespace Rail
             std::vector<Station*> matches;
             for (auto& station : std::views::reverse(m_Stations))
             {
-                if (station->m_Name == Detail::TypeName<T>())
+                if (station->Self.m_Name == Detail::TypeName<T>())
                 {
                     matches.push_back(station.get());
                 }
@@ -297,7 +297,7 @@ namespace Rail
 
                 if (network->m_OnStationBegin)
                 {
-                    network->m_OnStationBegin(station->Name());
+                    network->m_OnStationBegin(station->Self.Name());
                 }
 
                 station->OnTick(tick);
@@ -305,20 +305,20 @@ namespace Rail
             }
             catch (const std::exception& e)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", station->Name(), e.what());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", station->Self.Name(), e.what());
                 station->RollbackChanges();
-                station->Deactivate();
+                station->Self.Deactivate();
             }
             catch (...)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated", station->Name());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated", station->Self.Name());
                 station->RollbackChanges();
-                station->Deactivate();
+                station->Self.Deactivate();
             }
 
             if (network->m_OnStationEnd)
             {
-                network->m_OnStationEnd(station->Name());
+                network->m_OnStationEnd(station->Self.Name());
             }
         }
 
@@ -332,7 +332,7 @@ namespace Rail
             std::size_t ran = 0;
             for (;;)
             {
-                if (network->m_Stations[current]->IsActive())
+                if (network->m_Stations[current]->Self.IsActive())
                 {
                     RunStation(network, current);
                 }

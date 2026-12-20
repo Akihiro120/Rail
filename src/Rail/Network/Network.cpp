@@ -14,8 +14,10 @@ namespace Rail
         // only one network can exist at a time, checked in every build
         if (s_Exists.exchange(true))
         {
-            RAIL_INTERNAL_FATAL("Only one Rail::Network can exist at a time; destroy the existing one before creating another");
-            std::exit(EXIT_FAILURE);
+            Detail::Fail(
+                LogType::Fatal,
+                "Only one Rail::Network can exist at a time; destroy the existing one before creating another"
+            );
         }
 
         // create the batch on construction
@@ -33,7 +35,7 @@ namespace Rail
             }
             catch (std::exception& e)
             {
-                RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", station->Name(), e.what());
+                RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", station->Self.Name(), e.what());
             }
         }
 
@@ -202,7 +204,7 @@ namespace Rail
                     {
                         RAIL_INTERNAL_WARN(
                             "{} requested {}, but no resource station provides {}; the request was dropped",
-                            station->Name(),
+                            station->Self.Name(),
                             request->Name(),
                             port->EventName
                         );
@@ -226,12 +228,12 @@ namespace Rail
 
             auto* provider = static_cast<ResourceStationBase*>(station.get());
             std::vector<ResourcePortBase::RequestBase*>& requests = inbox[provider];
-            if (!provider->IsActive())
+            if (!provider->Self.IsActive())
             {
                 if (!requests.empty())
                 {
                     RAIL_INTERNAL_WARN(
-                        "{} is inactive, so {} requests to it were dropped", provider->Name(), requests.size()
+                        "{} is inactive, so {} requests to it were dropped", provider->Self.Name(), requests.size()
                     );
                 }
                 continue;
@@ -239,24 +241,24 @@ namespace Rail
 
             if (m_OnStationBegin)
             {
-                m_OnStationBegin(provider->Name());
+                m_OnStationBegin(provider->Self.Name());
             }
 
             try
             {
                 for (ResourcePortBase::RequestBase* request : requests)
                 {
-                    if (!provider->Accepts(request->Type()))
+                    if (!provider->Requests.Accepts(request->Type()))
                     {
                         RAIL_INTERNAL_ERROR(
                             "{} has no request handler for {}; the request was dropped",
-                            provider->Name(),
+                            provider->Self.Name(),
                             request->Name()
                         );
                         continue;
                     }
 
-                    provider->Deliver(request->Type(), request->Data());
+                    provider->Requests.Deliver(request->Type(), request->Data());
                 }
 
                 provider->OnAfterTick();
@@ -264,20 +266,20 @@ namespace Rail
             }
             catch (const std::exception& e)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", provider->Name(), e.what());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", provider->Self.Name(), e.what());
                 provider->RollbackChanges();
-                provider->Deactivate();
+                provider->Self.Deactivate();
             }
             catch (...)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated", provider->Name());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated", provider->Self.Name());
                 provider->RollbackChanges();
-                provider->Deactivate();
+                provider->Self.Deactivate();
             }
 
             if (m_OnStationEnd)
             {
-                m_OnStationEnd(provider->Name());
+                m_OnStationEnd(provider->Self.Name());
             }
         }
     }
@@ -313,11 +315,11 @@ namespace Rail
         }
         catch (std::exception& e)
         {
-            RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", (*it)->Name(), e.what());
+            RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", (*it)->Self.Name(), e.what());
         }
 
         // events it already committed stay, including deferred ones for the next tick
-        RAIL_INTERNAL_INFO("{} has been removed", (*it)->Name());
+        RAIL_INTERNAL_INFO("{} has been removed", (*it)->Self.Name());
         bool providedResources = (*it)->m_ProvidesResources;
         if (providedResources)
         {
@@ -386,7 +388,7 @@ namespace Rail
                     {
                         RAIL_INTERNAL_VALIDATION(
                             "{0} (#{1}) uses {2} resources, but no resource station provides them",
-                            crntStation.Name(),
+                            crntStation.Self.Name(),
                             i,
                             port.EventName
                         );
@@ -443,9 +445,9 @@ namespace Rail
                                     "{0} (#{1}) and {2} (#{3}) both write {4}, so they run one after the other. Use "
                                     "RAIL_WRITE_SHARED in both, or give each its own event type, if they should run "
                                     "in parallel",
-                                    crntStation.Name(),
+                                    crntStation.Self.Name(),
                                     i,
-                                    otherStation.Name(),
+                                    otherStation.Self.Name(),
                                     j,
                                     port.EventName
                                 );
@@ -483,7 +485,7 @@ namespace Rail
                     {
                         RAIL_INTERNAL_INFO(
                             "{0} (#{1}) writes {2}, but no other station reads it",
-                            crntStation.Name(),
+                            crntStation.Self.Name(),
                             i,
                             port.EventName
                         );
@@ -534,10 +536,10 @@ namespace Rail
                         RAIL_INTERNAL_WARN(
                             "{0} (#{1}) reads {2}, but {3} (#{4}) writes it later, so {0} never sees those events. "
                             "Add {0} after {3}, or use RAIL_WRITE_DEFER in {3}",
-                            crntStation.Name(),
+                            crntStation.Self.Name(),
                             i,
                             port.EventName,
-                            otherStation.Name(),
+                            otherStation.Self.Name(),
                             j
                         );
                     }
@@ -546,7 +548,7 @@ namespace Rail
                 if (!written)
                 {
                     RAIL_INTERNAL_VALIDATION(
-                        "{0} (#{1}) reads {2}, but no other station writes it", crntStation.Name(), i, port.EventName
+                        "{0} (#{1}) reads {2}, but no other station writes it", crntStation.Self.Name(), i, port.EventName
                     );
                 }
 
@@ -555,7 +557,7 @@ namespace Rail
                 {
                     RAIL_INTERNAL_WARN(
                         "{0} (#{1}) modifies {2}, handling it stops the network from exiting",
-                        crntStation.Name(),
+                        crntStation.Self.Name(),
                         i,
                         port.EventName
                     );
@@ -694,7 +696,7 @@ namespace Rail
             graph += std::format(
                 "    s{}[\"{} (#{}{})\"]\n",
                 i,
-                escape(station.Name()),
+                escape(station.Self.Name()),
                 i,
                 station.m_MainThreaded ? ", main thread" : ""
             );

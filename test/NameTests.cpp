@@ -29,7 +29,7 @@ namespace NameTestStations
     public:
         void OnAttach() override
         {
-            Names::OnAttach.emplace_back(Name());
+            Names::OnAttach.emplace_back(Self.Name());
         }
     };
 
@@ -92,7 +92,7 @@ protected:
 TEST_F(StationNameTest, NameIsEmptyBeforeBeingAdded)
 {
     NameTestStations::Alpha station;
-    EXPECT_TRUE(station.Name().empty());
+    EXPECT_TRUE(station.Self.Name().empty());
 }
 
 TEST_F(StationNameTest, NameIsTheTypeNameDuringOnAttach)

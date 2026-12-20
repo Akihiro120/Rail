@@ -398,11 +398,11 @@ class Textures : public Rail::ResourceStation<Texture>
 public:
     Textures()
     {
-        AddRequestHandler(&Textures::Load);            // opt in: other Stations can ask for textures
+        Requests.Handle(&Textures::Load);              // opt in: other Stations can ask for textures
     }
 
 private:
-    void Load(LoadTexture&& request);                  // stores it with Set(ResourceId(path), texture)
+    void Load(LoadTexture&& request);                  // stores it with Storage.Set(Rail::Id<Texture>(path), texture)
     void OnAfterTick() override;                       // opt in: after each tick, alone
 };
 
@@ -487,7 +487,8 @@ m_Bodies.ParallelForEach(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[
 | `OnTick(TickContext)` | every tick while active; `tick.Number` and `tick.DeltaTime` |
 | `OnDetach()` | once, when the Station is removed or the network is destroyed |
 
-`Activate()`, `Deactivate()` and `Toggle()` control whether a Station ticks.
+Every Station has `Self`, Rail's built-in state for it: `Self.Name()`, and `Self.Activate()`, `Self.Deactivate()`,
+`Self.Toggle()` and `Self.IsActive()` to control whether it ticks. From outside, use `station->Self`.
 
 If `OnTick` throws, Rail logs an error, discards the events the Station emitted and handled that tick, and deactivates
 it; the rest of the network keeps running. Changes made through `Mutable()` or to a `RAIL_DATA` are not undone.
@@ -601,6 +602,9 @@ Messages that are filtered out are dropped before they're formatted, so they cos
 The callback is shared by the whole program. For your own, pass `Rail::SetLogCallback` either a
 `void(Rail::LogType, const char*)` or a `void(const Rail::LogMessage&)`, which also gets `Source` (`Rail::LogSource::App`
 or `Rail::LogSource::Rail`). Either only receives messages that pass the filters.
+
+When Rail has to stop the program (a failed assert in a debug build, or a second network), it logs the reason, then
+calls `Rail::SetFatalHandler`'s function, once, before exiting, so a game can save its logs or write a crash report.
 
 On the first tick Rail checks the ports. It reports Stations that read an event nothing writes as an error; Stations
 that read an event a later Station writes as a warning; and Stations that write the same event type as another (which
