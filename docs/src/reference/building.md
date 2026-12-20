@@ -43,6 +43,7 @@ A failure prints the seed that reproduces it; set `RAIL_FUZZ_SEED` to replay it.
 | `example/Particles` | a particle simulation using `RAIL_DATA` and `ParallelForEach` over data, read and modify ports |
 | `example/Benchmark` | times `Tick` for common layouts and the parallel loops, on one thread and on several |
 | `example/Stress` | the benchmark at a much bigger scale: millions of events, hundreds of Stations, a game frame |
+| `example/Resources` | a resource station loading a texture on request, and two Stations passing an event, in about 100 lines |
 
 To add one, create `example/<Name>/` with your sources and a `CMakeLists.txt` containing
 `rail_add_example(<Name> Main.cpp)`.
