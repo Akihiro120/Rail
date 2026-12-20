@@ -18,7 +18,7 @@
 
 using namespace RailTest;
 
-namespace ResourceTest
+namespace ResourceCheck
 {
     struct Seen
     {
@@ -383,7 +383,7 @@ namespace ResourceTest
     };
 }
 
-using namespace ResourceTest;
+using namespace ResourceCheck;
 
 // ---- ids ----
 
@@ -531,7 +531,7 @@ TEST_F(ResourceTest, UsingResourcesNothingProvidesIsReported)
     network.AddStation<TextureUser<1>>("lost");
     network.Tick(0.0);
 
-    EXPECT_EQ(Logged(Rail::LogType::Validation, "uses ResourceTest::Texture resources, but no resource station"), 1);
+    EXPECT_EQ(Logged(Rail::LogType::Validation, "uses ResourceCheck::Texture resources, but no resource station"), 1);
     EXPECT_EQ(Logged(Rail::LogType::Warn, "the request was dropped"), 1);
 }
 
@@ -565,7 +565,7 @@ TEST_F(ResourceTest, AResourceStationThatThrowsIsDeactivatedButStillFound)
     network.AddStation<TextureUser<-1, 1>>("bad");
 
     TickTimes(3);
-    EXPECT_EQ(Logged(Rail::LogType::Error, "ResourceTest::Textures threw and was deactivated: bad width"), 1);
+    EXPECT_EQ(Logged(Rail::LogType::Error, "ResourceCheck::Textures threw and was deactivated: bad width"), 1);
 
     // what it had is still there; the two users run in parallel, so look for each rather than at an order
     EXPECT_NE(std::ranges::find(Seen::Calls, "tick 2 bad: missing"), Seen::Calls.end());
@@ -585,7 +585,7 @@ TEST_F(ResourceTest, RequestsToAnInactiveResourceStationAreDropped)
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG)
 
-namespace ResourceTest
+namespace ResourceCheck
 {
     struct NotATextureRequest
     {
