@@ -286,7 +286,7 @@ TEST(RemoveStationDeathTest, RemovingDuringATickExits)
     EXPECT_EXIT(
         {
             // route log messages to stderr so the death test can match them
-            Rail::Internal::SetLogCallback(
+            Rail::Detail::SetLogCallback(
                 [](Rail::LogType, const char* msg)
                 {
                     std::fprintf(stderr, "%s\n", msg);

@@ -1,6 +1,6 @@
-// Tests for Modify<T>::ParallelDispatch.
+// Tests for ParallelForEach on modify ports.
 //
-// ParallelDispatch(tick, chunkSize, fn) calls fn(Rail::EventRef<T>) once for every unhandled event, splitting the
+// ParallelForEach(tick, chunkSize, fn) on a modify port calls fn(Rail::EventRef<T>) once for every unhandled event, splitting the
 // events into chunks of chunkSize that may run on several threads. It must:
 // - visit every unhandled event exactly once, and skip events handled by earlier stations, for any chunk size
 // - let fn change its event through Mutable(), and later stations see the change, in the original order
@@ -141,7 +141,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelDispatch(
+            m_In.ParallelForEach(
                 tick,
                 m_ChunkSize,
                 [this](Rail::EventRef<Ping> ping)
@@ -196,7 +196,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelDispatch(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](Rail::EventRef<Pong> pong)
@@ -222,7 +222,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelDispatch(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](Rail::EventRef<Ping> ping)
@@ -270,7 +270,7 @@ namespace
         void OnTick(Rail::TickContext tick) override
         {
             ++*m_Ticks;
-            m_In.ParallelDispatch(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](Rail::EventRef<Ping> ping)
@@ -295,7 +295,7 @@ namespace
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelDispatch(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](Rail::EventRef<Ping> ping)
@@ -325,7 +325,7 @@ namespace
         return values;
     }
 
-    // the parameter is the thread count passed to SetNumberOfWorkers; 0 keeps the default
+    // the parameter is the thread count passed to SetThreadCount; 0 keeps the default
     class ParallelDispatch : public ::testing::TestWithParam<std::size_t>
     {
     protected:
@@ -342,7 +342,7 @@ namespace
         {
             if (GetParam() != 0)
             {
-                target.SetNumberOfWorkers(GetParam());
+                target.SetThreadCount(GetParam());
             }
         }
 

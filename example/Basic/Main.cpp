@@ -72,7 +72,7 @@ public:
     virtual void OnTick(Rail::TickContext tick) override
     {
         // read only: Reader already handled every Ping, so there is nothing left to observe
-        if (m_PingIn.Any())
+        if (!m_PingIn.Empty())
         {
             RAIL_ERROR("Ping is available?");
         }

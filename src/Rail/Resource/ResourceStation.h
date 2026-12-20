@@ -1,13 +1,70 @@
 #pragma once
 #include "Id.h"
+#include "Rail/Details/TypeName.h"
+#include "Rail/Logging.h"
 #include "Rail/Station/Station.h"
 #include <concepts>
+#include <functional>
 #include <type_traits>
 #include <typeindex>
+#include <unordered_map>
+#include <utility>
 
 namespace Rail
 {
-    // what every resource station has, whatever it provides. the network uses it to deliver requests and run updates
+    namespace Detail
+    {
+        // the request type a handler takes, read from its one parameter; it has no Type for generic lambdas
+        template <typename Fn>
+        struct RequestOf
+        {
+        };
+
+        template <typename Fn>
+            requires requires { &Fn::operator(); }
+        struct RequestOf<Fn> : RequestOf<decltype(&Fn::operator())>
+        {
+        };
+
+        template <typename Class, typename Return, typename Arg>
+        struct RequestOf<Return (Class::*)(Arg) const>
+        {
+            using Type = std::remove_cvref_t<Arg>;
+        };
+
+        template <typename Class, typename Return, typename Arg>
+        struct RequestOf<Return (Class::*)(Arg)>
+        {
+            using Type = std::remove_cvref_t<Arg>;
+        };
+
+        template <typename Return, typename Arg>
+        struct RequestOf<Return (*)(Arg)>
+        {
+            using Type = std::remove_cvref_t<Arg>;
+        };
+
+        // the class a member function belongs to
+        template <typename Fn>
+        struct MemberClass
+        {
+        };
+
+        template <typename Class, typename Return, typename Arg>
+        struct MemberClass<Return (Class::*)(Arg)>
+        {
+            using Type = Class;
+        };
+
+        template <typename Class, typename Return, typename Arg>
+        struct MemberClass<Return (Class::*)(Arg) const>
+        {
+            using Type = const Class;
+        };
+    }
+
+    // what every resource station has, whatever it provides. the network uses it to deliver requests and run
+    // OnAfterTick
     class ResourceStationBase : public Station
     {
         friend class Network;
@@ -16,77 +73,128 @@ namespace Rail
         friend class Resources;
 
     public:
-        // resource stations don't tick with the others; they change their resources in OnUpdate, between ticks
+        // resource stations don't tick with the other Stations; their resources only change between ticks
         void OnTick(TickContext tick) final
         {
         }
 
     protected:
-        // runs after every tick, after this tick's requests were delivered, while no other Station runs. this is where
-        // a resource station adds, replaces and frees its resources
-        virtual void OnUpdate()
+        // opt in to requests: other Stations can then send this station requests of the handler's type, and the
+        // handler runs after the tick they were sent in, once per request. the handler is one of this station's member functions or any
+        // callable, taking the request by value, by const reference or by rvalue reference:
+        //
+        //   AddRequestHandler(&Textures::Load);
+        //   AddRequestHandler([this](const UnloadTexture& request) { ... });
+        //
+        // call it from the constructor or OnAttach
+        template <typename Fn>
+            requires requires { typename Detail::RequestOf<std::decay_t<Fn>>::Type; }
+        void AddRequestHandler(Fn&& handler)
+        {
+            AddRequestHandler<typename Detail::RequestOf<std::decay_t<Fn>>::Type>(std::forward<Fn>(handler));
+        }
+
+        // the same, with the request type written out, which generic lambdas need
+        template <typename Request, typename Fn>
+        void AddRequestHandler(Fn&& handler)
+        {
+            static_assert(std::is_class_v<Request> && std::move_constructible<Request>, "requests must be movable");
+            RAIL_ASSERT(
+                !m_Handlers.contains(typeid(Request)),
+                "{} already has a request handler for {}",
+                Name(),
+                Detail::TypeName<Request>()
+            );
+
+            if constexpr (std::is_member_function_pointer_v<std::decay_t<Fn>>)
+            {
+                using Class = typename Detail::MemberClass<std::decay_t<Fn>>::Type;
+                m_Handlers[typeid(Request)] = [this, handler](void* data)
+                {
+                    (static_cast<Class*>(this)->*handler)(std::move(*static_cast<Request*>(data)));
+                };
+            }
+            else
+            {
+                m_Handlers[typeid(Request)] = [handler = std::forward<Fn>(handler)](void* data) mutable
+                {
+                    handler(std::move(*static_cast<Request*>(data)));
+                };
+            }
+        }
+
+        // optional: runs after every tick, once that tick's requests have been handled, while no other Station runs.
+        // this is the place to finish loads, free resources nobody needs and change anything else
+        virtual void OnAfterTick()
         {
         }
 
     private:
-        virtual bool Accepts(std::type_index request) const = 0;
-        virtual void Deliver(std::type_index request, void* data) = 0;
+        bool Accepts(std::type_index request) const
+        {
+            return m_Handlers.contains(request);
+        }
+
+        void Deliver(std::type_index request, void* data)
+        {
+            m_Handlers.at(request)(data);
+        }
+
+        std::unordered_map<std::type_index, std::function<void(void*)>> m_Handlers;
     };
 
-    // a resource station for resources of type T, which the Resources<T> port looks up
+    // a Station that owns every resource of type T. other Stations look its resources up and send it requests through
+    // a Resources<T> port; the resources only change between ticks, so they never make one Station wait for another.
+    // only one resource station can provide each type
+    //
+    // it can keep its resources in the built-in storage (Set, Remove, Get), or anywhere else by overriding Find
     template <typename T>
-    class ResourceProvider : public ResourceStationBase
+    class ResourceStation : public ResourceStationBase
     {
     public:
         using Resource = T;
 
-        // the resource with this id, or nullptr. it's called from any Station, on any thread, during a tick, so it must
-        // only read; nothing changes while a tick runs
-        virtual const T* Find(Id id) const = 0;
-    };
+        // this station's resource ids, so it can write ResourceId("red") instead of Rail::Id<Colour>("red")
+        using ResourceId = Id<T>;
 
-    template <typename T, typename... Requests>
-    class ResourceStation;
-
-    namespace Detail
-    {
-        // one OnRequest per request type a resource station takes
-        template <typename Request>
-        class RequestHandler
+        // how other Stations look a resource up. it's called from any thread during a tick, so it must only read. by
+        // default it looks in the built-in storage; override it to keep resources your own way
+        virtual const T* Find(Id<T> id) const
         {
-        public:
-            virtual ~RequestHandler() = default;
+            auto it = m_Resources.find(id);
+            return it == m_Resources.end() ? nullptr : &it->second;
+        }
 
-        protected:
-            template <typename T, typename... Requests>
-            friend class ::Rail::ResourceStation;
+    protected:
+        // the built-in storage, for stations that don't override Find. change it only between ticks: in OnAttach, in
+        // request handlers, in OnAfterTick or in OnDetach
 
-            virtual void OnRequest(Request&& request) = 0;
-        };
-    }
+        // adds the resource, or replaces the one with this id
+        T& Set(Id<T> id, T resource)
+        {
+            return m_Resources.insert_or_assign(id, std::move(resource)).first->second;
+        }
 
-    // the base of a resource station: it owns every resource of type T, decides how they're stored and loaded, and
-    // takes the request types listed after T, with one OnRequest for each
-    template <typename T, typename... Requests>
-    class ResourceStation : public ResourceProvider<T>, public Detail::RequestHandler<Requests>...
-    {
-        static_assert((std::is_class_v<Requests> && ...), "requests must be classes");
-        static_assert((std::move_constructible<Requests> && ...), "requests must be movable");
+        // removes it; returns whether it was there
+        bool Remove(Id<T> id)
+        {
+            return m_Resources.erase(id) > 0;
+        }
+
+        // the resource, to change it, or nullptr
+        T* Get(Id<T> id)
+        {
+            auto it = m_Resources.find(id);
+            return it == m_Resources.end() ? nullptr : &it->second;
+        }
+
+        // every resource in the built-in storage
+        const std::unordered_map<Id<T>, T>& All() const
+        {
+            return m_Resources;
+        }
 
     private:
-        bool Accepts(std::type_index request) const final
-        {
-            return ((request == typeid(Requests)) || ... || false);
-        }
-
-        void Deliver(std::type_index request, void* data) final
-        {
-            ((request == typeid(Requests)
-                  ? static_cast<Detail::RequestHandler<Requests>&>(*this).OnRequest(
-                        std::move(*static_cast<Requests*>(data))
-                    )
-                  : void()),
-             ...);
-        }
+        std::unordered_map<Id<T>, T> m_Resources;
     };
 }

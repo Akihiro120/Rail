@@ -11,6 +11,7 @@ takes but never what it computes.
 
 **Documentation:** [akihiro120.github.io/Rail](https://akihiro120.github.io/Rail/) has a getting-started guide, every
 concept in depth, patterns for structuring a game, rendering with any graphics API, and a full API reference.
+**Upgrading:** [CHANGELOG.md](CHANGELOG.md) lists what changed in each version, with every rename.
 
 ## Example
 
@@ -125,7 +126,7 @@ class Player : public Rail::Station
 int main()
 {
     Rail::Network network;
-    network.EnableDefaultCallbacks();  // print Rail's messages in color
+    Rail::EnableConsoleLogging();  // print Rail's messages in color
 
     network.AddStation<Window>();      // writers before the Stations that read them
     network.AddStation<Player>();
@@ -163,7 +164,7 @@ if (const CameraState* camera = m_Camera.Latest()) { /* ... */ }
 class Window : public Rail::Station { RAIL_MAIN_THREADED(); /* ... */ };
 
 // split one Station's work over the thread pool
-m_Bodies.Parallel(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
+m_Bodies.ParallelForEach(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
 
 // let other Stations read your data without copying it: a const view, valid for this tick
 m_View.Emit({.World = &m_World});
@@ -214,11 +215,11 @@ output and how to reproduce it.
 | A whole tick of a two-station network | 35 ns | 86 ns | |
 | 64 independent CPU-heavy stations | 1.10 ms | 260 µs | 4.25x |
 | A game-like frame: 13 systems, 2.7 million elements | 6.68 ms | 1.90 ms | 3.5x |
-| `Data::Parallel` over 1,000,000 heavy elements | 31.8 ms | 8.8 ms | 3.6x |
+| `ParallelForEach` over 1,000,000 heavy elements | 31.8 ms | 8.8 ms | 3.6x |
 | `example/Parallel`: 8 independent pipelines | | | 3.83x (4.0x is the best possible) |
 
 Stations that depend on each other have to run in order, so they don't get faster with more threads. A network made
-only of very light stations is fastest on one thread (`SetNumberOfWorkers(1)`).
+only of very light stations is fastest on one thread (`SetThreadCount(1)`).
 
 The full results follow. Times are per tick, the median of 5 runs. Rows marked *noisy* varied by more than about 20%
 between runs.
@@ -265,7 +266,7 @@ The chain staying at 1.00x is the point: those workers depend on each other, and
 ### A game frame
 
 `example/Stress` builds a network shaped like a game's frame. Input and rendering stay on the main thread;
-everything between runs on the pool, and each system splits its own work with `Data::Parallel`.
+everything between runs on the pool, and each system splits its own work with `ParallelForEach`.
 
 ```
 Input (main thread) -> Physics     500,000 bodies
@@ -285,39 +286,38 @@ frame free for rendering.
 
 ### Parallel loops
 
-One station loops over its own elements with `Data::Parallel`, or over its events with `ParallelObserve` and
-`ParallelDispatch`. The plain loop is a `std::vector` updated in a `for` loop, for comparison. Light elements cost
+One station loops over its own elements, or over its events, with `ParallelForEach`. The plain loop is a `std::vector` updated in a `for` loop, for comparison. Light elements cost
 about 1.2 ns each, heavy ones about 28 ns.
 
 | Scenario | Elements | 1 thread | 5 threads | Speedup |
 | :--- | ---: | ---: | ---: | ---: |
 | plain `for` loop, light | 100,000 | 115.8 µs | 117.8 µs | 0.98x |
-| `Data::Parallel`, light | 100,000 | 120.4 µs | 40.9 µs | 2.95x |
-| `Data::Parallel`, light, chunk size 4,096 | 100,000 | 125.7 µs | 38.0 µs | 3.31x |
+| `ParallelForEach` on data, light | 100,000 | 120.4 µs | 40.9 µs | 2.95x |
+| `ParallelForEach` on data, light, chunk size 4,096 | 100,000 | 125.7 µs | 38.0 µs | 3.31x |
 | plain `for` loop, heavy | 20,000 | 566.2 µs | 541.3 µs | 1.05x |
-| `Data::Parallel`, heavy | 20,000 | 581.5 µs | 175.3 µs | 3.32x |
-| `ParallelObserve`, heavy | 20,000 events | 645.9 µs | 275.8 µs | 2.34x |
-| `ParallelDispatch`, heavy | 20,000 events | 661.2 µs | 299.6 µs | 2.21x |
-| `Data::Parallel`, small | 64 | 103 ns | 163 ns *(noisy)* | – |
+| `ParallelForEach` on data, heavy | 20,000 | 581.5 µs | 175.3 µs | 3.32x |
+| `ParallelForEach` on a read port, heavy | 20,000 events | 645.9 µs | 275.8 µs | 2.34x |
+| `ParallelForEach` on a modify port, heavy | 20,000 events | 661.2 µs | 299.6 µs | 2.21x |
+| `ParallelForEach` on data, small | 64 | 103 ns | 163 ns *(noisy)* | – |
 
 And at stress-test sizes:
 
 | Scenario | Elements | 1 thread | 5 threads | Speedup |
 | :--- | ---: | ---: | ---: | ---: |
 | plain `for` loop, heavy | 1,000,000 | 28.64 ms | 30.68 ms | 0.93x |
-| `Data::Parallel`, heavy | 1,000,000 | 31.79 ms | 8.77 ms | 3.62x |
-| `ParallelObserve`, heavy | 200,000 events | 7.43 ms | 2.78 ms | 2.68x |
-| `ParallelDispatch`, heavy | 200,000 events | 7.62 ms | 3.00 ms | 2.54x |
+| `ParallelForEach` on data, heavy | 1,000,000 | 31.79 ms | 8.77 ms | 3.62x |
+| `ParallelForEach` on a read port, heavy | 200,000 events | 7.43 ms | 2.78 ms | 2.68x |
+| `ParallelForEach` on a modify port, heavy | 200,000 events | 7.62 ms | 3.00 ms | 2.54x |
 | plain `for` loop, light | 4,000,000 | 816 µs | 842 µs | 0.97x |
-| `Data::Parallel`, light | 4,000,000 | 782 µs | 441 µs | 1.77x |
+| `ParallelForEach` on data, light | 4,000,000 | 782 µs | 441 µs | 1.77x |
 
-- On one thread a parallel loop costs about the same as a plain `for` loop, so writing a loop with `Data::Parallel`
+- On one thread a parallel loop costs about the same as a plain `for` loop, so writing a loop with `ParallelForEach`
   is free even when nothing runs in parallel.
 - A loop that fits in one chunk runs straight on the calling thread, so small loops never pay for the thread pool.
 - Bigger chunks help cheap elements: 4,096 per chunk gave 3.31x, against 2.95x with the default.
 - 4,000,000 light elements is 32 MB touched in under a millisecond. That's limited by memory bandwidth, not by the
   CPU, so more threads can only help so much.
-- `ParallelObserve` and `ParallelDispatch` scale less than `Data::Parallel` because their producer emits all the
+- Loops over events scale less than loops over data because their producer emits all the
   events on one thread first.
 
 ### Thread scaling
@@ -347,7 +347,7 @@ one thread:
 | 64 empty stations that each depend on the one before | 2.00 µs | 4.06 µs *(noisy)* |
 
 An empty station costs about 7 ns per tick on one thread. For a network made only of light stations,
-`network.SetNumberOfWorkers(1)` runs everything on the calling thread. Even the slowest case here is under 0.1% of a
+`network.SetThreadCount(1)` runs everything on the calling thread. Even the slowest case here is under 0.1% of a
 60 fps frame.
 
 ## Ports
@@ -357,8 +357,8 @@ moved can be an event; it doesn't need a base class.
 
 | Port | Declare | Use |
 | --- | --- | --- |
-| Read | `RAIL_READ(name, T)` | a range of `const T&`; `ParallelObserve(...)`; `Latest()`, `Single()`; `Any()`, `Count()` |
-| Modify | `RAIL_MODIFY(name, T)` | a range of refs with `Mutable()` and `Handle()`; `ParallelDispatch(...)`; `Any()`, `Count()` |
+| Read | `RAIL_READ(name, T)` | a range of `const T&`; `ParallelForEach(...)`; `Latest()`, `Single()`; `Empty()`, `Size()` |
+| Modify | `RAIL_MODIFY(name, T)` | a range of refs with `Mutable()` and `Handle()`; `ParallelForEach(...)`; `Empty()`, `Size()` |
 | Write | `RAIL_WRITE(name, T)` | `Emit(T&&)`: visible to later Stations this tick |
 | Deferred write | `RAIL_WRITE_DEFER(name, T)` | `Emit(T&&)`: visible to every Station next tick |
 | Shared write | `RAIL_WRITE_SHARED(name, T)` | `Emit(T&&)`: like a write, but other shared writers of `T` don't wait for it |
@@ -389,23 +389,27 @@ or modifies the type it share-writes still waits for the others.
 ## Resources
 
 Long-lived things such as shaders, textures and sounds belong to a **resource station**, which owns every resource of
-one type and decides how they're stored and loaded. Other Stations look them up and ask for new ones:
+one type. The simplest one just fills Rail's built-in storage; requests, work after each tick and your own storage are
+all opt in:
 
 ```cpp
-class Textures : public Rail::ResourceStation<Texture, LoadTexture>
+class Textures : public Rail::ResourceStation<Texture>
 {
 public:
-    const Texture* Find(Rail::Id id) const override;   // your storage, your lookup
+    Textures()
+    {
+        AddRequestHandler(&Textures::Load);            // opt in: other Stations can ask for textures
+    }
 
 private:
-    void OnRequest(LoadTexture&& load) override;       // one per request type
-    void OnUpdate() override;                          // after each tick, alone: finish loads, free things
+    void Load(LoadTexture&& request);                  // stores it with Set(ResourceId(path), texture)
+    void OnAfterTick() override;                       // opt in: after each tick, alone
 };
 
 // in any Station
 RAIL_RESOURCES(m_Textures, Texture);
 m_Textures.Request(LoadTexture{"rock.png"});
-const Texture* rock = m_Textures.Find(Rail::Id("rock.png"));
+const Texture* rock = m_Textures.Find(Rail::Id<Texture>("rock.png"));
 ```
 
 During a tick resources never change, so any Station can `Find` from any thread with no locks, and resources never
@@ -425,7 +429,7 @@ class Window : public Rail::Station
 };
 ```
 
-`network.SetNumberOfWorkers(n)` sets how many threads run Stations, counting the thread that calls `Tick`, so `1` runs
+`network.SetThreadCount(n)` sets how many threads run Stations, counting the thread that calls `Tick`, so `1` runs
 everything on that thread. Call it before the first tick; later calls are ignored. The default is half the hardware
 threads. `0`, or more than the hardware threads, logs a fatal message and is corrected.
 
@@ -436,9 +440,9 @@ function that is called once per element:
 
 | Loop | Calls `fn` with | For |
 | --- | --- | --- |
-| `m_In.ParallelObserve(tick, chunkSize, fn)` | `const T&` | every unhandled event of a `RAIL_READ` port |
-| `m_In.ParallelDispatch(tick, chunkSize, fn)` | `Rail::EventRef<T>` | every unhandled event of a `RAIL_MODIFY` port |
-| `m_Data.Parallel(tick, chunkSize, fn)` | `T&` | every element of a `RAIL_DATA` |
+| `m_In.ParallelForEach(tick, chunkSize, fn)` | `const T&` | every unhandled event of a `RAIL_READ` port |
+| `m_In.ParallelForEach(tick, chunkSize, fn)` | `Rail::EventRef<T>` | every unhandled event of a `RAIL_MODIFY` port |
+| `m_Data.ParallelForEach(tick, chunkSize, fn)` | `T&` | every element of a `RAIL_DATA` |
 
 `RAIL_DATA(name, T)` is a Station's own storage for data that isn't an event, such as particles or bodies. It keeps its
 contents between ticks and works like a list on the Station's thread: `Add`, `Emplace`, `Remove(index)`, `RemoveIf`,
@@ -452,7 +456,7 @@ class Simulation : public Rail::Station
     void OnTick(Rail::TickContext tick) override
     {
         float dt = static_cast<float>(tick.DeltaTime);
-        m_Bodies.Parallel(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
+        m_Bodies.ParallelForEach(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
     }
 };
 ```
@@ -463,7 +467,7 @@ class Simulation : public Rail::Station
   safe to share, such as an atomic.
 - Don't `Emit` inside a loop: collect what you need and emit after it. Debug builds assert.
 - Don't add or remove elements of a `RAIL_DATA` while it's looping over itself. Debug builds assert.
-- `Handle()` inside `ParallelDispatch` hides the event from later Stations, not from the rest of the same loop.
+- `Handle()` inside `ParallelForEach` on a modify port hides the event from later Stations, not from the rest of the same loop.
 - Loops in a main-threaded Station, and loops that fit in one chunk, run on the calling thread.
 - If `fn` throws, the loop still finishes and the first exception is rethrown from the loop on the Station's thread.
 - `fn` can take the chunk index as a second argument. Chunks are below `Rail::MaxChunks` and no two threads work on the
@@ -471,7 +475,7 @@ class Simulation : public Rail::Station
 
 ```cpp
 std::array<std::vector<Hit>, Rail::MaxChunks> hits;
-m_Bodies.Parallel(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].push_back(Test(body)); });
+m_Bodies.ParallelForEach(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].push_back(Test(body)); });
 ```
 
 ## Station lifecycle
@@ -480,7 +484,7 @@ m_Bodies.Parallel(tick, 0, [&hits](Body& body, std::size_t chunk) { hits[chunk].
 | --- | --- |
 | constructor | `AddStation<T>(args...)` forwards its arguments here, and returns the Station, or `nullptr` if it failed |
 | `OnAttach()` | once, when added; if it throws, its events are rolled back and the Station is not added |
-| `OnTick(TickContext)` | every tick while active; `tick.Tick` and `tick.DeltaTime` |
+| `OnTick(TickContext)` | every tick while active; `tick.Number` and `tick.DeltaTime` |
 | `OnDetach()` | once, when the Station is removed or the network is destroyed |
 
 `Activate()`, `Deactivate()` and `Toggle()` control whether a Station ticks.
@@ -562,7 +566,7 @@ RAIL_READ(m_Draws, Draws);         // in the renderer, which sees every Station'
 
 ## Logging
 
-`network.EnableDefaultCallbacks()` prints messages to the terminal:
+`Rail::EnableConsoleLogging()` prints messages to the terminal:
 
 ```
 17:14:53.820  INFO   level forest loaded
@@ -664,7 +668,7 @@ target_link_libraries(MyApp PRIVATE Rail::Rail)
 | `example/Basic` | produce, modify, handle and read events |
 | `example/GLFW` | key presses as events, a main-threaded window, exiting on Escape |
 | `example/Parallel` | checks parallel layouts give correct results and reports how much they overlapped |
-| `example/Particles` | a particle simulation using `RAIL_DATA`, `Parallel`, `ParallelDispatch` and `ParallelObserve` |
+| `example/Particles` | a particle simulation using `RAIL_DATA` and `ParallelForEach` over data, read and modify ports |
 | `example/Benchmark` | times `Tick` for common layouts and the parallel loops, on one thread and on several |
 | `example/Stress` | the benchmark at a much bigger scale: millions of events, hundreds of Stations, a game frame, thread scaling |
 

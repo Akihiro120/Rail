@@ -21,7 +21,7 @@ namespace Rail
         {
         }
 
-        void Add(T&& data)
+        void Add(T data)
         {
             RAIL_ASSERT(!m_Looping, "Cannot modify internal vector whilst in parallel");
             m_Data.push_back(std::move(data));
@@ -155,7 +155,7 @@ namespace Rail
 
         // parallel
         template <typename Func>
-        void Parallel(const TickContext& tick, std::size_t reqSize, Func&& func)
+        void ParallelForEach(const TickContext& tick, std::size_t reqSize, Func&& func)
         {
             RAIL_ASSERT(!m_Looping, "Cannot modify internal vector whilst in parallel");
 

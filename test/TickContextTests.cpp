@@ -38,12 +38,12 @@ namespace
         Rail::Network network;
     };
 
-    template <char Name> class RecordingStation : public Rail::Station
+    template <char Label> class RecordingStation : public Rail::Station
     {
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            Observed::Contexts.push_back(Recorded{.Station = Name, .Context = tick});
+            Observed::Contexts.push_back(Recorded{.Station = Label, .Context = tick});
         }
     };
 
@@ -74,7 +74,7 @@ TEST_F(TickContextTest, FirstTickIsZero)
     network.Tick(0.0);
 
     ASSERT_EQ(Observed::Contexts.size(), 1u);
-    EXPECT_EQ(Observed::Contexts[0].Context.Tick, 0u);
+    EXPECT_EQ(Observed::Contexts[0].Context.Number, 0u);
 }
 
 TEST_F(TickContextTest, TickIncrementsOncePerNetworkTick)
@@ -89,7 +89,7 @@ TEST_F(TickContextTest, TickIncrementsOncePerNetworkTick)
     ASSERT_EQ(Observed::Contexts.size(), 5u);
     for (std::uint64_t i = 0; i < 5; ++i)
     {
-        EXPECT_EQ(Observed::Contexts[i].Context.Tick, i);
+        EXPECT_EQ(Observed::Contexts[i].Context.Number, i);
     }
 }
 
@@ -105,11 +105,11 @@ TEST_F(TickContextTest, AllStationsShareTheSameTickWithinANetworkTick)
     ASSERT_EQ(Observed::Contexts.size(), 6u);
     for (std::size_t i = 0; i < 3; ++i)
     {
-        EXPECT_EQ(Observed::Contexts[i].Context.Tick, 0u) << "station " << Observed::Contexts[i].Station;
+        EXPECT_EQ(Observed::Contexts[i].Context.Number, 0u) << "station " << Observed::Contexts[i].Station;
     }
     for (std::size_t i = 3; i < 6; ++i)
     {
-        EXPECT_EQ(Observed::Contexts[i].Context.Tick, 1u) << "station " << Observed::Contexts[i].Station;
+        EXPECT_EQ(Observed::Contexts[i].Context.Number, 1u) << "station " << Observed::Contexts[i].Station;
     }
 }
 
@@ -124,8 +124,8 @@ TEST_F(TickContextTest, InactiveStationsDoNotAffectTickCount)
 
     ASSERT_EQ(Observed::Contexts.size(), 2u);
     EXPECT_EQ(Observed::Contexts[0].Station, 'A');
-    EXPECT_EQ(Observed::Contexts[0].Context.Tick, 0u);
-    EXPECT_EQ(Observed::Contexts[1].Context.Tick, 1u);
+    EXPECT_EQ(Observed::Contexts[0].Context.Number, 0u);
+    EXPECT_EQ(Observed::Contexts[1].Context.Number, 1u);
 }
 
 TEST_F(TickContextTest, TickKeepsCountingWhileStationIsInactive)
@@ -152,7 +152,7 @@ TEST_F(TickContextTest, TickKeepsCountingWhileStationIsInactive)
     std::vector<std::uint64_t> pausing, a;
     for (const Recorded& recorded : Observed::Contexts)
     {
-        (recorded.Station == 'P' ? pausing : a).push_back(recorded.Context.Tick);
+        (recorded.Station == 'P' ? pausing : a).push_back(recorded.Context.Number);
     }
     std::ranges::sort(a);
 

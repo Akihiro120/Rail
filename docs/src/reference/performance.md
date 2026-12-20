@@ -10,7 +10,7 @@ reproduce them, are in [BENCHMARKS.md](https://github.com/Akihiro120/Rail/blob/m
 | A whole tick of a two-Station network | 35 ns | 86 ns | |
 | 64 independent CPU-heavy Stations | 1.10 ms | 260 µs | 4.25x |
 | A game-like frame: 13 systems, 2.7 million elements | 6.68 ms | 1.90 ms | 3.5x |
-| `Data::Parallel` over 1,000,000 heavy elements | 31.8 ms | 8.8 ms | 3.6x |
+| `ParallelForEach` over 1,000,000 heavy elements | 31.8 ms | 8.8 ms | 3.6x |
 
 ## What this means in practice
 
@@ -21,7 +21,7 @@ reproduce them, are in [BENCHMARKS.md](https://github.com/Akihiro120/Rail/blob/m
 - **Dependent work doesn't.** Stations that depend on each other run in order on any thread count. To go faster, split
   work so more of it is independent, or use a [parallel loop](../guides/parallel-loops.md) inside the Station.
 - **Very light networks prefer one thread.** Handing Stations to the pool costs a few microseconds per tick. A network
-  made only of tiny Stations can be faster with `SetNumberOfWorkers(1)`; it's still well under 0.1% of a 60 fps frame
+  made only of tiny Stations can be faster with `SetThreadCount(1)`; it's still well under 0.1% of a 60 fps frame
   either way.
 
 ## Running the benchmarks

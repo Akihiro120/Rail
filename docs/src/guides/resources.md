@@ -6,98 +6,51 @@ long-lived data:
 
 | | Events | Resources |
 | --- | --- | --- |
-| Lifetime | one tick | until the resource station removes them |
+| Lifetime | one tick | until their resource station removes them |
 | Who changes them | the Station that emits them | only their **resource station**, between ticks |
 | Reading | after the Stations that wrote them | any Station, any time during a tick, from any thread |
 | Order between Stations | by add order and conflicts | **none**: resources never make a Station wait |
 
-## A resource station
+## The smallest resource station
 
-A resource station owns every resource of one type. It decides how they're stored, loaded and freed; Rail decides when
-it's safe to change them.
+A resource station owns every resource of one type. In its simplest form it just fills Rail's built-in storage:
 
 ```cpp
-struct Texture
+struct Colour
 {
-    VkImage Image;
-    VkImageView View;
+    float R, G, B;
 };
 
-// what other Stations can ask for
-struct LoadTexture
+class Palette : public Rail::ResourceStation<Colour>
 {
-    std::string Path;
-};
-
-struct UnloadTexture
-{
-    Rail::Id Id;
-};
-
-class Textures : public Rail::ResourceStation<Texture, LoadTexture, UnloadTexture>
-{
-public:
-    // how other Stations look a texture up: any storage you like
-    const Texture* Find(Rail::Id id) const override
+    void OnAttach() override
     {
-        auto it = m_Textures.find(id);
-        return it == m_Textures.end() ? nullptr : &it->second;
+        Set(ResourceId("red"), Colour{1, 0, 0});
+        Set(ResourceId("sky"), Colour{0.4f, 0.6f, 1});
     }
-
-private:
-    // one OnRequest per request type; the compiler makes you handle each
-    void OnRequest(LoadTexture&& load) override
-    {
-        m_Loader.Queue(load.Path);
-    }
-
-    void OnRequest(UnloadTexture&& unload) override
-    {
-        m_Retired.push_back(std::move(m_Textures.at(unload.Id)));
-        m_Textures.erase(unload.Id);
-    }
-
-    // after every tick, alone: finish loads, free what's no longer used
-    void OnUpdate() override
-    {
-        for (LoadedImage& image : m_Loader.TakeFinished())
-        {
-            m_Textures[Rail::Id(image.Path)] = Upload(image);
-        }
-        FreeRetiredOnceTheGpuIsDone(m_Retired);
-    }
-
-    std::unordered_map<Rail::Id, Texture> m_Textures;
-    std::vector<Texture> m_Retired;
-    TextureLoader m_Loader;
 };
 ```
 
 ```cpp
-network.AddStation<Textures>();
+network.AddStation<Palette>();
 ```
 
-A resource station doesn't tick with the others; its work happens in `OnRequest` and `OnUpdate`, after each tick.
+Every other Station can now look colours up. Everything beyond this is opt in.
 
 ## Using resources
 
-Any Station declares access to a resource type, then looks resources up and sends requests:
+A Station declares access to a resource type, then looks resources up:
 
 ```cpp
-class Hud : public Rail::Station
+class Sky : public Rail::Station
 {
-    RAIL_RESOURCES(m_Textures, Texture);
-
-    void OnAttach() override
-    {
-        m_Textures.Request(LoadTexture{"ui/health.png"});
-    }
+    RAIL_RESOURCES(m_Colours, Colour);
 
     void OnTick(Rail::TickContext tick) override
     {
-        if (const Texture* health = m_Textures.Find(Rail::Id("ui/health.png")))
+        if (const Colour* sky = m_Colours.Find(Rail::Id<Colour>("sky")))
         {
-            // draw it; until it's loaded, Find returns nullptr
+            // use it
         }
     }
 };
@@ -107,73 +60,191 @@ class Hud : public Rail::Station
 | --- | --- |
 | `Find(id)` | the resource, or `nullptr` if it doesn't exist (yet) |
 | `Contains(id)` | whether it exists |
-| `Request(request)` | queues a request for the resource station, delivered after this tick |
-| `Available()` | whether a resource station provides this type |
+| `Request(request)` | sends the resource station a request, handled after this tick |
+| `IsProvided()` | whether a resource station provides this type at all |
 
-### Ids
+`Rail::Id<Colour>("sky")` hashes the name, so every Station computes the same id for the same name without asking
+anyone, and lookups compare integers. The resource type is part of the id, so a colour's id can't be used to look up
+a texture: that's a compile error. Inside a resource station, `ResourceId("sky")` is the same thing, shorter. A
+resource made at runtime can be named the same way: `Rail::Id<Texture>(std::format("shadowmap/{}", light))`.
 
-`Rail::Id("ui/health.png")` hashes the name, so every Station computes the same id for the same name without asking
-anyone, and looking it up compares integers. Name resources by their path, or by any name you like; a resource made at
-runtime can be named the same way, such as `Rail::Id(std::format("shadowmap/{}", light))`.
+An id is only a number, but in debug builds it also remembers its name, so it can be printed:
+
+```cpp
+Rail::Id<Texture> rock("textures/rock.png");
+RAIL_WARN("missing {}", rock);   // debug: "missing textures/rock.png"   release: "missing #1f3a9c0b5e7d2a46"
+rock.Name();                     // debug: "textures/rock.png"           release: ""
+```
+
+Debug builds also stop with a clear message if two different names ever hash to the same id, instead of letting them
+silently share a resource. Release builds keep none of this, so an id there is exactly one integer.
+
+### Choosing names
+
+Paths make easy names, as long as every Station spells them the same way: hash them through one helper that makes them
+relative to your assets folder, with forward slashes and in lower case. A file used two ways (an image as colour and as
+data) or a resource with no file (a shadow map) needs a name of its own, such as `"textures/rock.png#linear"` or
+`"shadowmap/sun"`. As content grows, short logical names (`"rock"`) with a manifest that maps them to files let files
+move without touching code.
+
+## Opt in: requests
+
+To let other Stations ask for things (load this, unload that, build this), add a **request handler** for each kind of
+request. A handler is any member function or callable that takes one request:
+
+```cpp
+struct LoadTexture
+{
+    std::string Path;
+};
+
+struct UnloadTexture
+{
+    Rail::Id<Texture> Id;
+};
+
+class Textures : public Rail::ResourceStation<Texture>
+{
+public:
+    Textures()
+    {
+        AddRequestHandler(&Textures::Load);
+        AddRequestHandler(&Textures::Unload);
+    }
+
+private:
+    void Load(LoadTexture&& request)
+    {
+        m_Loader.Queue(request.Path);
+    }
+
+    void Unload(const UnloadTexture& request)
+    {
+        Remove(request.Id);
+    }
+
+    TextureLoader m_Loader;
+};
+```
+
+```cpp
+// in any Station with RAIL_RESOURCES(m_Textures, Texture)
+m_Textures.Request(LoadTexture{"rock.png"});
+```
+
+- The request type comes from the handler's parameter, which can be taken by value, by `const&` or by `&&`.
+- Lambdas work too: `AddRequestHandler([this](const UnloadTexture& request) { Remove(request.Id); });`.
+- A generic lambda has no type to read, so name it: `AddRequestHandler<UnloadTexture>([](const auto& request) {...});`.
+- Add handlers in the constructor or `OnAttach`, one per request type.
+- A resource station with no handlers takes no requests; sending it one asserts in debug builds, and is dropped with an
+  error in release builds.
+
+## Opt in: work after every tick
+
+Override `OnAfterTick` for work that isn't triggered by one request: finishing loads, freeing what nobody needs.
+
+```cpp
+void OnAfterTick() override
+{
+    for (LoadedImage& image : m_Loader.TakeFinished())
+    {
+        Set(ResourceId(image.Path), Upload(image));
+    }
+}
+```
+
+## Opt in: your own storage
+
+The built-in storage is a hash map with `Set(id, resource)`, `Remove(id)`, `Get(id)` (to change one) and `All()`. To
+keep resources your own way (an array, a pool, a cache that evicts), override `Find` and store them however you like:
+
+```cpp
+class Meshes : public Rail::ResourceStation<Mesh>
+{
+public:
+    const Mesh* Find(ResourceId id) const override
+    {
+        auto slot = m_Slots.find(id);
+        return slot == m_Slots.end() ? nullptr : &m_Pool[slot->second];
+    }
+
+private:
+    std::unordered_map<ResourceId, std::size_t> m_Slots;
+    std::vector<Mesh> m_Pool;
+};
+```
+
+`Find` is called from any thread during a tick, so it must only read.
 
 ## When things happen
 
 ```
 tick N:     every Station runs; Find sees a fixed set of resources; Request queues requests
-after it:   each resource station in add order: its requests (in the order the requesting Stations were added,
-            each Station's in the order it made them), then its OnUpdate
+after it:   each resource station in add order: its requests (from Stations in the order they were added, each
+            Station's in the order it made them), then its OnAfterTick
 tick N+1:   every Station sees the changes
 ```
 
 - **During a tick nothing changes**, so `Find` is safe from any thread, including inside parallel loops, with no locks.
-- **A resource requested in tick N** can be found from tick N+1, if the resource station stores it right away.
+- **A resource requested in tick N** can be found from tick N+1, if the handler stores it right away.
 - **A Station that throws** has its requests from that tick thrown away, like its events.
-- **Requests from `OnAttach`** are delivered after the next tick.
+- **Requests from `OnAttach`** are handled after the next tick.
 
 ## Resources that depend on other resources
 
-A resource station can use other resources too. A material that needs a texture asks for it from its own update:
+A resource station can use other resources too. A material that needs a texture asks for it from its handler, and
+connects it once it exists:
 
 ```cpp
-class Materials : public Rail::ResourceStation<Material, MakeMaterial>
+class Materials : public Rail::ResourceStation<Material>
 {
-    // ...
-    void OnRequest(MakeMaterial&& make) override
+public:
+    Materials()
     {
-        m_Materials[Rail::Id(make.Name)] = Material{};
-        m_Textures.Request(LoadTexture{make.TexturePath}); // delivered after the next tick
+        AddRequestHandler(&Materials::Make);
     }
 
-    void OnUpdate() override
+private:
+    void Make(MakeMaterial&& request)
     {
-        // connect materials to textures that have arrived
-        for (auto& [id, material] : m_Materials)
-        {
-            material.Albedo = m_Textures.Find(material.TextureId);
-        }
+        Set(ResourceId(request.Name), Material{});
+        m_Waiting[ResourceId(request.Name)] = Rail::Id<Texture>(request.TexturePath);
+        m_Textures.Request(LoadTexture{request.TexturePath});
+    }
+
+    void OnAfterTick() override
+    {
+        std::erase_if(m_Waiting, [this](const auto& waiting) {
+            const Texture* texture = m_Textures.Find(waiting.second);
+            if (texture)
+            {
+                Get(waiting.first)->Albedo = texture;
+            }
+            return texture != nullptr;
+        });
     }
 
     RAIL_RESOURCES(m_Textures, Texture);
+    std::unordered_map<ResourceId, Rail::Id<Texture>> m_Waiting;
 };
 ```
 
-Requests a resource station makes in its update are delivered after the following tick, so a chain of resources fills
-in over a few ticks, and nothing waits.
+Requests a resource station makes are handled after the following tick, so a chain of resources fills in over a few
+ticks, and nothing waits.
 
 ## Rules
 
 - **One resource station per resource type.** Adding a second for the same type is rejected: `AddStation` returns
   `nullptr` and logs why.
-- **Only the resource station changes its resources,** in `OnAttach`, `OnRequest`, `OnUpdate` and `OnDetach`. Everything
-  else gets `const` pointers.
+- **Only the resource station changes its resources,** in `OnAttach`, its request handlers, `OnAfterTick` and
+  `OnDetach`. Everything else gets `const` pointers.
+- **Resource stations don't tick with the others;** their `OnTick` can't be overridden.
 - **Don't keep a pointer from `Find` for a later tick.** The resource station may replace or free it between ticks;
-  look it up again, or keep the `Rail::Id`.
+  look it up again, or keep its id.
 - **A resource station that throws** is logged and deactivated. Its resources can still be found; requests to it are
   dropped until it's activated again.
 - **Removing the resource station** leaves its users finding nothing; adding a new one for the type reconnects them.
-- **Using a type nothing provides** is reported on the first tick, and its requests are dropped with a warning.
-- **Requesting a type the resource station doesn't take** asserts in debug builds; in release builds it's dropped with
-  an error.
+- **Using a type nothing provides** is reported on the first tick, and requests for it are dropped with a warning.
 
-A resource station can also have write ports, to announce things such as `TextureLoaded`. Events it emits from
-`OnRequest` or `OnUpdate` arrive in the next tick.
+A resource station can also have write ports, to announce things such as `TextureLoaded`. Events it emits from its
+handlers or `OnAfterTick` arrive in the next tick.

@@ -208,11 +208,7 @@ namespace Rail
 
         bool IsRunning() const;
         void Exit();
-        void SetNumberOfWorkers(std::size_t num);
-
-        // prints Rail's log messages to the terminal in color, through Rail::ColoredConsoleLogCallback. the log
-        // callback is shared by the whole program, so this replaces one set before
-        void EnableDefaultCallbacks();
+        void SetThreadCount(std::size_t num);
 
         // called with the station's name on the thread that runs it, right before and after its OnTick. set them
         // before ticking; they must not throw
@@ -279,7 +275,7 @@ namespace Rail
         void BindResources(Station& station);
         void BindResources();
 
-        // after each tick: delivers the requests, then runs each resource station's OnUpdate
+        // after each tick: delivers the requests, then runs each resource station's OnAfterTick
         void UpdateResources();
 
         static void RunStation(void* ctx, std::size_t index)
@@ -301,7 +297,7 @@ namespace Rail
 
                 if (network->m_OnStationBegin)
                 {
-                    network->m_OnStationBegin(station->GetName());
+                    network->m_OnStationBegin(station->Name());
                 }
 
                 station->OnTick(tick);
@@ -309,20 +305,20 @@ namespace Rail
             }
             catch (const std::exception& e)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", station->GetName(), e.what());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", station->Name(), e.what());
                 station->RollbackChanges();
                 station->Deactivate();
             }
             catch (...)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated", station->GetName());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated", station->Name());
                 station->RollbackChanges();
                 station->Deactivate();
             }
 
             if (network->m_OnStationEnd)
             {
-                network->m_OnStationEnd(station->GetName());
+                network->m_OnStationEnd(station->Name());
             }
         }
 

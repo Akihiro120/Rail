@@ -40,7 +40,7 @@ namespace
         void SetUp() override
         {
             Seen::Reset();
-            network.SetNumberOfWorkers(std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
+            network.SetThreadCount(std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
         }
 
         LogCapture logs;
@@ -62,7 +62,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Data.Parallel(
+            m_Data.ParallelForEach(
                 tick,
                 Chunk,
                 [](Element& element, std::size_t chunk)
@@ -104,8 +104,8 @@ namespace
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            std::vector<Element> elements(m_In.Count());
-            m_In.ParallelObserve(
+            std::vector<Element> elements(m_In.Size());
+            m_In.ParallelForEach(
                 tick,
                 10,
                 [&elements](const Ping& ping, std::size_t chunk)
@@ -127,8 +127,8 @@ namespace
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            std::vector<Element> elements(m_In.Count());
-            m_In.ParallelDispatch(
+            std::vector<Element> elements(m_In.Size());
+            m_In.ParallelForEach(
                 tick,
                 10,
                 [&elements](Rail::EventRef<Ping> ping, std::size_t chunk)

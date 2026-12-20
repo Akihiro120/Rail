@@ -65,7 +65,7 @@ namespace Rail
         void Toggle();
         void CreateAccessMap();
 
-        std::string_view GetName() const;
+        std::string_view Name() const;
 
     private:
         void CommitChanges();

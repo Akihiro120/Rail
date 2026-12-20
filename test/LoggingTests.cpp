@@ -65,7 +65,7 @@ namespace LogTest
         void SetUp() override
         {
             Reset();
-            Rail::Internal::SetLogCallback(&Record);
+            Rail::Detail::SetLogCallback(&Record);
         }
 
         void TearDown() override
@@ -75,7 +75,7 @@ namespace LogTest
 
         static void Reset()
         {
-            Rail::Internal::SetLogCallback(nullptr);
+            Rail::Detail::SetLogCallback(nullptr);
             Rail::SetLogLevel(Rail::LogType::Log);
             Rail::ResetRailLogs();
             Seen::Entries.clear();
@@ -265,7 +265,7 @@ TEST_F(LoggingTest, AStationThatThrowsIsNamed)
 
 TEST_F(LoggingTest, AnOldStyleCallbackGetsTheFilteredMessages)
 {
-    Rail::Internal::SetLogCallback(
+    Rail::Detail::SetLogCallback(
         [](Rail::LogType, const char* message)
         {
             Seen::Plain.push_back(message);
@@ -281,8 +281,8 @@ TEST_F(LoggingTest, AnOldStyleCallbackGetsTheFilteredMessages)
 
 TEST_F(LoggingTest, SettingOneKindOfCallbackReplacesTheOther)
 {
-    Rail::Internal::SetLogCallback([](Rail::LogType, const char* message) { Seen::Plain.push_back(message); });
-    Rail::Internal::SetLogCallback(&Record);
+    Rail::Detail::SetLogCallback([](Rail::LogType, const char* message) { Seen::Plain.push_back(message); });
+    Rail::Detail::SetLogCallback(&Record);
 
     RAIL_INFO("once");
     EXPECT_TRUE(Seen::Plain.empty());
@@ -328,7 +328,7 @@ TEST(LoggingDeathTest, AssertsPrintWhateverTheLevel)
 {
     EXPECT_EXIT(
         {
-            Rail::Internal::SetLogCallback(
+            Rail::Detail::SetLogCallback(
                 [](Rail::LogType, const char* msg)
                 {
                     std::fprintf(stderr, "%s\n", msg);

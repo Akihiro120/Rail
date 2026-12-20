@@ -83,7 +83,7 @@ namespace RailTest
             s_Entries.clear();
             Rail::SetLogLevel(Rail::LogType::Log);
             Rail::EnableAllRailLogs();
-            Rail::Internal::SetLogCallback(
+            Rail::Detail::SetLogCallback(
                 [](const Rail::LogMessage& message)
                 {
                     s_Entries.push_back(LogEntry{message.Type, std::string(message.Text), message.Source});
@@ -94,7 +94,7 @@ namespace RailTest
         // puts the defaults back
         ~LogCapture()
         {
-            Rail::Internal::SetLogCallback(nullptr);
+            Rail::Detail::SetLogCallback(nullptr);
             Rail::SetLogLevel(Rail::LogType::Log);
             Rail::ResetRailLogs();
         }

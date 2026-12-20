@@ -76,7 +76,7 @@ With OpenGL, mark the Stations that make GL calls `RAIL_MAIN_THREADED()`, since 
   presents it, a failure in the second leaves the first waiting. Reset fences right before you submit, use timeouts,
   and let `Submit` record the image layout transitions so a missing pass gives an empty frame, not a hang.
 - **Record one big pass on several threads** with the [chunk index](../guides/parallel-loops.md#the-chunk-index) of
-  `ParallelObserve`: give each chunk its own command buffer or encoder.
+  `ParallelForEach`: give each chunk its own command buffer or encoder.
 
 ## Special objects
 

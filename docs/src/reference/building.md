@@ -40,7 +40,7 @@ A failure prints the seed that reproduces it; set `RAIL_FUZZ_SEED` to replay it.
 | `example/Basic` | produce, modify, handle and read events |
 | `example/GLFW` | key presses as events, a main-threaded window, exiting on Escape |
 | `example/Parallel` | checks parallel layouts give correct results and reports how much they overlapped |
-| `example/Particles` | a particle simulation using `RAIL_DATA`, `Parallel`, `ParallelDispatch` and `ParallelObserve` |
+| `example/Particles` | a particle simulation using `RAIL_DATA` and `ParallelForEach` over data, read and modify ports |
 | `example/Benchmark` | times `Tick` for common layouts and the parallel loops, on one thread and on several |
 | `example/Stress` | the benchmark at a much bigger scale: millions of events, hundreds of Stations, a game frame |
 

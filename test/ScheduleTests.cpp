@@ -2,7 +2,7 @@
 //
 // - ThreadAffinity: RAIL_MAIN_THREADED() stations always run on the thread that calls Tick; others run on the pool,
 //   which the ticking thread helps with.
-// - Workers: SetNumberOfWorkers(n) is the total number of threads, counting the one that calls Tick. 1 runs
+// - Workers: SetThreadCount(n) is the total number of threads, counting the one that calls Tick. 1 runs
 //   everything on the ticking thread, 0 falls back to 1, and more than the hardware threads is clamped.
 // - ScheduleOrder: stations that conflict keep their insertion order, even when stations run on several threads.
 // - ScheduleProperty: random railings run on the real, threaded scheduler, and every station must see exactly what
@@ -140,7 +140,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Out.Emit(Ev<0>{.x = static_cast<int>(tick.Tick) * 10});
+            m_Out.Emit(Ev<0>{.x = static_cast<int>(tick.Number) * 10});
         }
     };
 
@@ -272,7 +272,7 @@ namespace
         {
             for (auto& action : m_Actions)
             {
-                action(static_cast<int>(tick.Tick));
+                action(static_cast<int>(tick.Number));
             }
         }
 
@@ -532,7 +532,7 @@ TEST(ThreadAffinity, PoolStationsRunOnTheTickingThreadAndTheWorkers)
     ThreadLog log;
     std::atomic<int> arrived = 0;
     Rail::Network network;
-    network.SetNumberOfWorkers(2);
+    network.SetThreadCount(2);
     network.AddStation<MeetingStation<0>>(&log, &arrived);
     network.AddStation<MeetingStation<1>>(&log, &arrived);
     network.Tick(0.0);
@@ -634,13 +634,13 @@ TEST(Workers, OneThreadRunsEverythingOnTheTickingThread)
     // one thread in total is the ticking thread, with no workers
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(1);
+    network.SetThreadCount(1);
 
     EXPECT_EQ(logs.Count(Rail::LogType::Fatal), 0);
     EXPECT_EQ(PoolThreadsUsed(network, 20), (std::set{std::this_thread::get_id()}));
 }
 
-TEST(Workers, SetNumberOfWorkersLimitsTheThreadsUsed)
+TEST(Workers, SetThreadCountLimitsTheThreadsUsed)
 {
     if (HardwareThreads() < 2)
     {
@@ -649,7 +649,7 @@ TEST(Workers, SetNumberOfWorkersLimitsTheThreadsUsed)
 
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(2);
+    network.SetThreadCount(2);
 
     std::size_t used = PoolThreadsUsed(network, 50).size();
     EXPECT_EQ(logs.Count(Rail::LogType::Fatal), 0);
@@ -661,7 +661,7 @@ TEST(Workers, ZeroFallsBackToTheTickingThread)
 {
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(0);
+    network.SetThreadCount(0);
 
     EXPECT_EQ(logs.Count(Rail::LogType::Fatal), 1);
     EXPECT_EQ(PoolThreadsUsed(network, 20), (std::set{std::this_thread::get_id()}));
@@ -671,7 +671,7 @@ TEST(Workers, MoreThanTheHardwareThreadsIsClamped)
 {
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(HardwareThreads() + 1);
+    network.SetThreadCount(HardwareThreads() + 1);
 
     EXPECT_EQ(logs.Count(Rail::LogType::Fatal), 1);
     EXPECT_LE(PoolThreadsUsed(network, 20).size(), HardwareThreads());
@@ -681,7 +681,7 @@ TEST(Workers, SettingTheWorkersOnceDoesNotWarn)
 {
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(1);
+    network.SetThreadCount(1);
     PoolThreadsUsed(network, 5);
 
     EXPECT_EQ(logs.Count(Rail::LogType::Warn), 0);
@@ -706,8 +706,8 @@ TEST(Workers, SettingTheWorkersAgainWarnsAndIsIgnored)
 {
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(1);
-    network.SetNumberOfWorkers(2);
+    network.SetThreadCount(1);
+    network.SetThreadCount(2);
 
     // still one thread: the second call changed nothing
     EXPECT_EQ(logs.Count(Rail::LogType::Warn), 1);
@@ -718,13 +718,13 @@ TEST(Workers, SettingTheWorkersAfterTheFirstTickWarnsAndIsIgnored)
 {
     LogCapture logs;
     Rail::Network network;
-    network.SetNumberOfWorkers(1);
+    network.SetThreadCount(1);
 
     ThreadLog log;
     network.AddStation<PoolStation<0>>(&log);
     network.AddStation<PoolStation<1>>(&log);
     network.Tick(0.0);
-    network.SetNumberOfWorkers(2);
+    network.SetThreadCount(2);
     for (int i = 0; i < 20; ++i)
     {
         network.Tick(0.0);
@@ -739,7 +739,7 @@ TEST(Workers, MainThreadedStationsDoNotNeedTheWorkers)
 {
     // main-threaded stations run on the ticking thread whatever the thread count
     Rail::Network network;
-    network.SetNumberOfWorkers(1);
+    network.SetThreadCount(1);
 
     ThreadLog log;
     network.AddStation<MainThreadStation<0>>(&log);

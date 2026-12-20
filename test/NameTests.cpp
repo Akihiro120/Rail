@@ -29,7 +29,7 @@ namespace NameTestStations
     public:
         void OnAttach() override
         {
-            Names::OnAttach.emplace_back(GetName());
+            Names::OnAttach.emplace_back(Name());
         }
     };
 
@@ -69,7 +69,7 @@ TEST(TypeName, TemplateArgumentsAreKept)
                   Rail::Detail::TypeName<NameTestStations::Numbered<2>>());
 }
 
-// ---- Station::GetName ----
+// ---- Station::Name ----
 
 class StationNameTest : public ::testing::Test
 {
@@ -92,7 +92,7 @@ protected:
 TEST_F(StationNameTest, NameIsEmptyBeforeBeingAdded)
 {
     NameTestStations::Alpha station;
-    EXPECT_TRUE(station.GetName().empty());
+    EXPECT_TRUE(station.Name().empty());
 }
 
 TEST_F(StationNameTest, NameIsTheTypeNameDuringOnAttach)

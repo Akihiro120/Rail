@@ -11,7 +11,7 @@
 // The last section reruns three scenarios at every thread count up to the hardware's, to show how they scale.
 //
 // Usage: Stress [ticks] [runs] [threads]
-// threads is passed to SetNumberOfWorkers and counts the thread calling Tick. Default: half the hardware threads.
+// threads is passed to SetThreadCount and counts the thread calling Tick. Default: half the hardware threads.
 // Build in Release for meaningful numbers: Debug builds keep every RAIL_ASSERT.
 
 #include <Rail.h>
@@ -116,7 +116,7 @@ public:
     {
         for (int i = 0; i < m_Count; ++i)
         {
-            m_ValueOut.Emit(Value{.X = tick.Tick + i});
+            m_ValueOut.Emit(Value{.X = tick.Number + i});
         }
     }
 
@@ -172,7 +172,7 @@ public:
 
     void OnTick(Rail::TickContext tick) override
     {
-        std::uint64_t x = tick.Tick * 0x9E3779B97F4A7C15ULL + N;
+        std::uint64_t x = tick.Number * 0x9E3779B97F4A7C15ULL + N;
         for (int i = 0; i < m_Rounds; ++i)
         {
             x = HeavyMix(x);
@@ -206,7 +206,7 @@ public:
     {
         for (int i = 0; i < m_Count; ++i)
         {
-            m_Out.Emit(Lane<P * Depth>{.X = tick.Tick * 1'000'003ULL + i + P});
+            m_Out.Emit(Lane<P * Depth>{.X = tick.Number * 1'000'003ULL + i + P});
         }
     }
 
@@ -253,7 +253,7 @@ private:
 
 // ---- stations: parallel loops ----
 
-// owns `count` numbers and updates every one of them each tick with Data::Parallel
+// owns `count` numbers and updates every one of them each tick with ParallelForEach
 class DataLoop : public Rail::Station
 {
 public:
@@ -278,11 +278,11 @@ public:
     {
         if (m_Heavy)
         {
-            m_Values.Parallel(tick, 0, [](std::uint64_t& value) { value = HeavyMix(value); });
+            m_Values.ParallelForEach(tick, 0, [](std::uint64_t& value) { value = HeavyMix(value); });
         }
         else
         {
-            m_Values.Parallel(tick, 0, [](std::uint64_t& value) { value = LightMix(value); });
+            m_Values.ParallelForEach(tick, 0, [](std::uint64_t& value) { value = LightMix(value); });
         }
     }
 
@@ -338,7 +338,7 @@ public:
     {
         for (int i = 0; i < m_Count; ++i)
         {
-            m_Out.Emit(Item{.X = tick.Tick * 1'000'003ULL + static_cast<std::uint64_t>(i), .Index = static_cast<std::size_t>(i)});
+            m_Out.Emit(Item{.X = tick.Number * 1'000'003ULL + static_cast<std::uint64_t>(i), .Index = static_cast<std::size_t>(i)});
         }
     }
 
@@ -347,7 +347,7 @@ private:
     int m_Count;
 };
 
-// reads every Item with ParallelObserve, writing each result into its own slot
+// reads every Item with ParallelForEach, writing each result into its own slot
 class ObserveLoop : public Rail::Station
 {
 public:
@@ -357,7 +357,7 @@ public:
 
     void OnTick(Rail::TickContext tick) override
     {
-        m_In.ParallelObserve(tick, 0, [this](const Item& item) { m_Results[item.Index] = HeavyMix(item.X); });
+        m_In.ParallelForEach(tick, 0, [this](const Item& item) { m_Results[item.Index] = HeavyMix(item.X); });
 
         for (std::uint64_t result : m_Results)
         {
@@ -371,13 +371,13 @@ private:
     LocalSink m_Sink;
 };
 
-// changes every Item in place with ParallelDispatch
+// changes every Item in place with ParallelForEach
 class DispatchLoop : public Rail::Station
 {
 public:
     void OnTick(Rail::TickContext tick) override
     {
-        m_In.ParallelDispatch(tick, 0, [](Rail::EventRef<Item> item) { item.Mutable().X = HeavyMix(item->X); });
+        m_In.ParallelForEach(tick, 0, [](Rail::EventRef<Item> item) { item.Mutable().X = HeavyMix(item->X); });
     }
 
 private:
@@ -422,14 +422,14 @@ public:
 
     void OnTick(Rail::TickContext tick) override
     {
-        m_Out.Emit(FrameInput{.Seed = tick.Tick});
+        m_Out.Emit(FrameInput{.Seed = tick.Number});
     }
 
 private:
     RAIL_WRITE(m_Out, FrameInput);
 };
 
-// moves and bounces `count` bodies with Data::Parallel
+// moves and bounces `count` bodies with ParallelForEach
 class GamePhysics : public Rail::Station
 {
 public:
@@ -451,7 +451,7 @@ public:
         }
 
         constexpr float dt = 1.0f / 60.0f;
-        m_Bodies.Parallel(
+        m_Bodies.ParallelForEach(
             tick,
             0,
             [](Body& body)
@@ -477,7 +477,7 @@ private:
     RAIL_DATA(m_Bodies, Body);
 };
 
-// ages `count` cheap particles with Data::Parallel
+// ages `count` cheap particles with ParallelForEach
 class GameParticles : public Rail::Station
 {
 public:
@@ -492,7 +492,7 @@ public:
 
     void OnTick(Rail::TickContext tick) override
     {
-        m_Life.Parallel(tick, 0, [](std::uint32_t& life) { life = life * 1664525u + 1013904223u; });
+        m_Life.ParallelForEach(tick, 0, [](std::uint32_t& life) { life = life * 1664525u + 1013904223u; });
         m_Report.Emit(SystemReport<1>{.Sum = m_Life[0]});
     }
 
@@ -501,7 +501,7 @@ private:
     RAIL_DATA(m_Life, std::uint32_t);
 };
 
-// `count` agents doing a heavy decision each, with Data::Parallel
+// `count` agents doing a heavy decision each, with ParallelForEach
 template <int N> class GameAI : public Rail::Station
 {
 public:
@@ -529,7 +529,7 @@ public:
         {
             seed = input.Seed;
         }
-        m_Agents.Parallel(tick, 0, [seed](std::uint64_t& agent) { agent = HeavyMix(agent ^ seed); });
+        m_Agents.ParallelForEach(tick, 0, [seed](std::uint64_t& agent) { agent = HeavyMix(agent ^ seed); });
     }
 
 private:
@@ -544,7 +544,7 @@ class GameAudio : public Rail::Station
 public:
     void OnTick(Rail::TickContext tick) override
     {
-        std::uint64_t x = tick.Tick;
+        std::uint64_t x = tick.Number;
         for (int i = 0; i < 4'000; ++i)
         {
             x = HeavyMix(x);
@@ -660,7 +660,7 @@ namespace
             g_Sink = 0;
             {
                 Rail::Network network;
-                network.SetNumberOfWorkers(threads);
+                network.SetThreadCount(threads);
                 setup(network);
 
                 for (int i = 0; i < config.WarmupTicks; ++i)
@@ -910,8 +910,8 @@ int main(int argc, char** argv)
         [](Rail::Network& network) { network.AddStation<SerialLoop>(LightElements, false); }
     ));
     report(Measure(
-        "Data::Parallel: 4,000,000 light",
-        "the same work with Data::Parallel; bound by memory bandwidth more than by the CPU",
+        "ParallelForEach, data: 4,000,000 light",
+        "the same work with ParallelForEach; bound by memory bandwidth more than by the CPU",
         LightElements,
         config,
         [](Rail::Network& network) { network.AddStation<DataLoop>(LightElements, false); }
@@ -924,15 +924,15 @@ int main(int argc, char** argv)
         [](Rail::Network& network) { network.AddStation<SerialLoop>(HeavyElements, true); }
     ));
     report(Measure(
-        "Data::Parallel: 1,000,000 heavy",
-        "the same work with Data::Parallel",
+        "ParallelForEach, data: 1,000,000 heavy",
+        "the same work with ParallelForEach",
         HeavyElements,
         config,
         [](Rail::Network& network) { network.AddStation<DataLoop>(HeavyElements, true); }
     ));
     report(Measure(
-        "ParallelObserve: 200,000 heavy events",
-        "a producer, then a reader doing heavy work per event with ParallelObserve",
+        "ParallelForEach, read: 200,000 heavy events",
+        "a producer, then a reader doing heavy work per event with ParallelForEach",
         LoopEvents,
         config,
         [](Rail::Network& network)
@@ -942,8 +942,8 @@ int main(int argc, char** argv)
         }
     ));
     report(Measure(
-        "ParallelDispatch: 200,000 heavy events",
-        "a producer, a modifier changing every event with ParallelDispatch, then a consumer",
+        "ParallelForEach, modify: 200,000 heavy events",
+        "a producer, a modifier changing every event with ParallelForEach, then a consumer",
         LoopEvents,
         config,
         [](Rail::Network& network)

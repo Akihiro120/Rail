@@ -48,7 +48,7 @@ namespace ProfileTest
     public:
         void OnTick(Rail::TickContext) override
         {
-            Seen::Record("tick", GetName());
+            Seen::Record("tick", Name());
             m_Out.Emit(Ping{.x = 1});
         }
 
@@ -61,7 +61,7 @@ namespace ProfileTest
     public:
         void OnTick(Rail::TickContext) override
         {
-            Seen::Record("tick", GetName());
+            Seen::Record("tick", Name());
         }
 
     private:
@@ -73,7 +73,7 @@ namespace ProfileTest
     public:
         void OnTick(Rail::TickContext) override
         {
-            Seen::Record("tick", GetName());
+            Seen::Record("tick", Name());
         }
 
     private:
@@ -85,7 +85,7 @@ namespace ProfileTest
     public:
         void OnTick(Rail::TickContext) override
         {
-            Seen::Record("tick", GetName());
+            Seen::Record("tick", Name());
             throw std::runtime_error("failed");
         }
     };

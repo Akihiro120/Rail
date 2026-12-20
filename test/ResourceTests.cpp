@@ -2,12 +2,14 @@
 //
 // A resource station owns every resource of one type and decides how they're stored. Other Stations look resources up
 // during any tick, from any thread, and send requests, which are delivered after the tick, in add order, before the
-// resource station's OnUpdate. Resources never order Stations.
+// resource station's OnAfterTick. Resources never order Stations. Taking requests and keeping resources in your own
+// storage are both opt in.
 
 #include "Rail.h"
 #include "TestHelpers.h"
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <gtest/gtest.h>
 #include <memory>
 #include <stdexcept>
@@ -42,7 +44,7 @@ namespace ResourceCheck
 
     struct UnloadTexture
     {
-        Rail::Id Id;
+        Rail::Id<Texture> Id;
     };
 
     struct TextureLoaded
@@ -50,17 +52,31 @@ namespace ResourceCheck
         std::string Name;
     };
 
-    class Textures : public Rail::ResourceStation<Texture, LoadTexture, UnloadTexture>
+    // keeps its textures itself, so it overrides Find; takes loads through a member function and unloads through a
+    // lambda
+    class Textures : public Rail::ResourceStation<Texture>
     {
     public:
-        const Texture* Find(Rail::Id id) const override
+        Textures()
+        {
+            AddRequestHandler(&Textures::Load);
+            AddRequestHandler(
+                [this](const UnloadTexture& unload)
+                {
+                    Seen::Calls.push_back("unload");
+                    m_Textures.erase(unload.Id);
+                }
+            );
+        }
+
+        const Texture* Find(ResourceId id) const override
         {
             auto it = m_Textures.find(id);
             return it == m_Textures.end() ? nullptr : &it->second;
         }
 
     private:
-        void OnRequest(LoadTexture&& load) override
+        void Load(LoadTexture&& load)
         {
             Seen::Calls.push_back("load " + load.Name);
             if (load.Width < 0)
@@ -68,33 +84,22 @@ namespace ResourceCheck
                 throw std::runtime_error("bad width");
             }
 
-            m_Textures[Rail::Id(load.Name)] = Texture{.Name = load.Name, .Width = load.Width};
+            m_Textures[ResourceId(load.Name)] = Texture{.Name = load.Name, .Width = load.Width};
             m_Loaded.Emit({.Name = load.Name});
         }
 
-        void OnRequest(UnloadTexture&& unload) override
-        {
-            Seen::Calls.push_back("unload");
-            m_Textures.erase(unload.Id);
-        }
-
-        void OnUpdate() override
+        void OnAfterTick() override
         {
             Seen::Calls.push_back("update textures");
         }
 
         RAIL_WRITE(m_Loaded, TextureLoaded);
-        std::unordered_map<Rail::Id, Texture> m_Textures;
+        std::unordered_map<ResourceId, Texture> m_Textures;
     };
 
     // a second provider of the same type, which must be rejected
     class OtherTextures : public Rail::ResourceStation<Texture>
     {
-    public:
-        const Texture* Find(Rail::Id) const override
-        {
-            return nullptr;
-        }
     };
 
     // ---- materials, which depend on textures ----
@@ -111,34 +116,34 @@ namespace ResourceCheck
         std::string Texture;
     };
 
-    class Materials : public Rail::ResourceStation<Material, MakeMaterial>
+    // uses the built-in storage, so it has no Find of its own
+    class Materials : public Rail::ResourceStation<Material>
     {
     public:
-        const Material* Find(Rail::Id id) const override
+        Materials()
         {
-            auto it = m_Materials.find(id);
-            return it == m_Materials.end() ? nullptr : &it->second;
+            AddRequestHandler(&Materials::Make);
         }
 
     private:
-        void OnRequest(MakeMaterial&& make) override
+        void Make(MakeMaterial&& make)
         {
-            m_Materials[Rail::Id(make.Name)] = Material{.Name = make.Name};
-            m_Waiting[Rail::Id(make.Name)] = make.Texture;
+            Set(ResourceId(make.Name), Material{.Name = make.Name});
+            m_Waiting[ResourceId(make.Name)] = make.Texture;
             m_Textures.Request(LoadTexture{.Name = make.Texture, .Width = 64});
         }
 
-        void OnUpdate() override
+        void OnAfterTick() override
         {
             // connect materials to textures that have arrived
             std::erase_if(
                 m_Waiting,
                 [this](const auto& entry)
                 {
-                    const Texture* texture = m_Textures.Find(Rail::Id(entry.second));
+                    const Texture* texture = m_Textures.Find(Rail::Id<Texture>(entry.second));
                     if (texture)
                     {
-                        m_Materials[entry.first].Albedo = texture;
+                        Get(entry.first)->Albedo = texture;
                     }
                     return texture != nullptr;
                 }
@@ -146,8 +151,7 @@ namespace ResourceCheck
         }
 
         RAIL_RESOURCES(m_Textures, Texture);
-        std::unordered_map<Rail::Id, Material> m_Materials;
-        std::unordered_map<Rail::Id, std::string> m_Waiting;
+        std::unordered_map<ResourceId, std::string> m_Waiting;
     };
 
     // ---- users ----
@@ -163,12 +167,12 @@ namespace ResourceCheck
 
         void OnTick(Rail::TickContext tick) override
         {
-            const Texture* texture = m_Textures.Find(Rail::Id(m_Name));
+            const Texture* texture = m_Textures.Find(Rail::Id<Texture>(m_Name));
             Seen::Calls.push_back(
-                std::format("tick {} {}: {}", tick.Tick, m_Name, texture ? std::to_string(texture->Width) : "missing")
+                std::format("tick {} {}: {}", tick.Number, m_Name, texture ? std::to_string(texture->Width) : "missing")
             );
 
-            if (tick.Tick == RequestTick)
+            if (tick.Number == RequestTick)
             {
                 m_Textures.Request(LoadTexture{.Name = m_Name, .Width = Width});
             }
@@ -185,7 +189,7 @@ namespace ResourceCheck
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == 0)
+            if (tick.Number == 0)
             {
                 m_Textures.Request(LoadTexture{.Name = "b1", .Width = 1});
                 m_Textures.Request(LoadTexture{.Name = "b2", .Width = 2});
@@ -214,7 +218,7 @@ namespace ResourceCheck
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == 0)
+            if (tick.Number == 0)
             {
                 m_Textures.Request(LoadTexture{.Name = "never", .Width = 1});
                 throw std::runtime_error("broken");
@@ -231,16 +235,16 @@ namespace ResourceCheck
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == 0)
+            if (tick.Number == 0)
             {
                 m_Materials.Request(MakeMaterial{.Name = "stone", .Texture = "rock"});
             }
 
-            const Material* stone = m_Materials.Find(Rail::Id("stone"));
+            const Material* stone = m_Materials.Find(Rail::Id<Material>("stone"));
             Seen::Calls.push_back(
                 std::format(
                     "tick {}: {}",
-                    tick.Tick,
+                    tick.Number,
                     !stone ? "no material" : (stone->Albedo ? "stone with " + stone->Albedo->Name : "stone, no texture")
                 )
             );
@@ -257,7 +261,7 @@ namespace ResourceCheck
         {
             for (const TextureLoaded& loaded : m_Loaded)
             {
-                Seen::Calls.push_back(std::format("tick {} heard {}", tick.Tick, loaded.Name));
+                Seen::Calls.push_back(std::format("tick {} heard {}", tick.Number, loaded.Name));
             }
         }
 
@@ -279,12 +283,12 @@ namespace ResourceCheck
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Items.Parallel(
+            m_Items.ParallelForEach(
                 tick,
                 64,
                 [this](int& item)
                 {
-                    const Texture* texture = m_Textures.Find(Rail::Id("rock"));
+                    const Texture* texture = m_Textures.Find(Rail::Id<Texture>("rock"));
                     item = texture ? texture->Width : -1;
                 }
             );
@@ -315,22 +319,14 @@ namespace ResourceCheck
         std::unique_ptr<int> Bytes;
     };
 
-    class Blobs : public Rail::ResourceStation<Blob, StoreBlob>
+    // takes its requests by value
+    class Blobs : public Rail::ResourceStation<Blob>
     {
     public:
-        const Blob* Find(Rail::Id id) const override
+        Blobs()
         {
-            auto it = m_Blobs.find(id);
-            return it == m_Blobs.end() ? nullptr : &it->second;
+            AddRequestHandler([this](StoreBlob store) { Set(ResourceId(store.Name), Blob{.Bytes = std::move(store.Bytes)}); });
         }
-
-    private:
-        void OnRequest(StoreBlob&& store) override
-        {
-            m_Blobs[Rail::Id(store.Name)] = Blob{.Bytes = std::move(store.Bytes)};
-        }
-
-        std::unordered_map<Rail::Id, Blob> m_Blobs;
     };
 
     class BlobUser : public Rail::Station
@@ -338,11 +334,11 @@ namespace ResourceCheck
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == 0)
+            if (tick.Number == 0)
             {
                 m_Blobs.Request(StoreBlob{.Name = "data", .Bytes = std::make_unique<int>(42)});
             }
-            else if (const Blob* blob = m_Blobs.Find(Rail::Id("data")))
+            else if (const Blob* blob = m_Blobs.Find(Rail::Id<Blob>("data")))
             {
                 Seen::Calls.push_back("blob " + std::to_string(*blob->Bytes));
             }
@@ -350,6 +346,83 @@ namespace ResourceCheck
 
     private:
         RAIL_RESOURCES(m_Blobs, Blob);
+    };
+
+    // ---- the smallest resource station, and other ways to accept requests ----
+
+    struct Colour
+    {
+        int Rgb = 0;
+    };
+
+    // no requests and no Find: it fills the built-in storage once
+    class Palette : public Rail::ResourceStation<Colour>
+    {
+        void OnAttach() override
+        {
+            Set(ResourceId("red"), Colour{0xFF0000});
+            Set(ResourceId("blue"), Colour{0x0000FF});
+        }
+    };
+
+    class PaletteUser : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext) override
+        {
+            const Colour* red = m_Colours.Find(Rail::Id<Colour>("red"));
+            Seen::Calls.push_back(
+                std::format(
+                    "provided {}, red {}, green {}",
+                    m_Colours.IsProvided(),
+                    red ? red->Rgb : -1,
+                    m_Colours.Contains(Rail::Id<Colour>("green"))
+                )
+            );
+        }
+
+    private:
+        RAIL_RESOURCES(m_Colours, Colour);
+    };
+
+    struct Shout
+    {
+        std::string Text;
+    };
+
+    struct Whisper
+    {
+        std::string Text;
+    };
+
+    // a const member function, and a generic lambda with its type written out
+    class Echoes : public Rail::ResourceStation<Colour>
+    {
+    public:
+        Echoes()
+        {
+            AddRequestHandler(&Echoes::Hear);
+            AddRequestHandler<Whisper>([](const auto& whisper) { Seen::Calls.push_back("whisper " + whisper.Text); });
+        }
+
+    private:
+        void Hear(const Shout& shout) const
+        {
+            Seen::Calls.push_back("shout " + shout.Text);
+        }
+    };
+
+    class Talker : public Rail::Station
+    {
+    public:
+        void OnTick(Rail::TickContext) override
+        {
+            m_Colours.Request(Shout{"hey"});
+            m_Colours.Request(Whisper{"psst"});
+        }
+
+    private:
+        RAIL_RESOURCES(m_Colours, Colour);
     };
 
     class ResourceTest : public ::testing::Test
@@ -387,16 +460,127 @@ using namespace ResourceCheck;
 
 // ---- ids ----
 
+// an id only works with the resource type it names
+template <typename Port, typename Id>
+concept CanFind = requires(const Port& port, Id id) { port.Find(id); };
+
+TEST(ResourceId, IsTypedByTheResource)
+{
+    static_assert(CanFind<Rail::Resources<Texture>, Rail::Id<Texture>>);
+    static_assert(!CanFind<Rail::Resources<Texture>, Rail::Id<Material>>);
+    static_assert(!std::is_convertible_v<Rail::Id<Texture>, Rail::Id<Material>>);
+}
+
 TEST(ResourceId, IsAHashOfTheName)
 {
-    static_assert(Rail::Id("rock") == Rail::Id("rock"));
-    static_assert(Rail::Id("rock") != Rail::Id("rocks"));
-    static_assert(Rail::Id().Value == 0);
+    using TextureId = Rail::Id<Texture>;
+    static_assert(TextureId("rock") == TextureId("rock"));
+    static_assert(TextureId("rock") != TextureId("rocks"));
+    static_assert(TextureId().Value == 0);
 
-    std::unordered_map<Rail::Id, int> map;
-    map[Rail::Id("rock")] = 1;
-    EXPECT_EQ(map.at(Rail::Id("rock")), 1);
+    std::unordered_map<TextureId, int> map;
+    map[TextureId("rock")] = 1;
+    EXPECT_EQ(map.at(TextureId("rock")), 1);
 }
+
+TEST(ResourceId, PrintsItsNameInDebugBuildsAndItsHashInRelease)
+{
+    Rail::Id<Texture> runtime(std::string("textures/") + "rock.png");
+    static constexpr Rail::Id<Texture> compileTime("textures/grass.png");
+    Rail::Id<Texture> unnamed;
+    unnamed.Value = 12345;
+
+#ifndef NDEBUG
+    EXPECT_EQ(runtime.Name(), "textures/rock.png");
+    EXPECT_EQ(compileTime.Name(), "textures/grass.png");
+    EXPECT_EQ(std::format("missing {}", runtime), "missing textures/rock.png");
+#else
+    EXPECT_EQ(runtime.Name(), "");
+    EXPECT_EQ(std::format("{}", runtime), std::format("#{:016x}", runtime.Value));
+#endif
+
+    // an id that was never given a name prints its hash in every build
+    EXPECT_EQ(unnamed.Name(), "");
+    EXPECT_EQ(std::format("{}", unnamed), "#0000000000003039");
+}
+
+TEST(ResourceId, TheNameDoesntAffectComparison)
+{
+    static constexpr Rail::Id<Texture> compileTime("textures/rock.png");
+    Rail::Id<Texture> runtime(std::string("textures/rock.png"));
+    Rail::Id<Texture> byValue;
+    byValue.Value = runtime.Value;
+
+    EXPECT_EQ(compileTime, runtime);
+    EXPECT_EQ(runtime, byValue);
+    EXPECT_FALSE(runtime < byValue || byValue < runtime);
+}
+
+TEST(ResourceId, CanBeNamedFromManyThreadsAtOnce)
+{
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 8; ++t)
+    {
+        threads.emplace_back(
+            [t]
+            {
+                for (int i = 0; i < 200; ++i)
+                {
+                    Rail::Id<Texture> id(std::format("thread {} texture {}", t, i));
+                    (void)id.Name();
+                }
+            }
+        );
+    }
+    for (std::thread& thread : threads)
+    {
+        thread.join();
+    }
+
+#ifndef NDEBUG
+    EXPECT_EQ(Rail::Id<Texture>(std::string("thread 3 texture 7")).Name(), "thread 3 texture 7");
+#endif
+}
+
+// ---- opting in ----
+
+TEST_F(ResourceTest, AResourceStationNeedsNoRequestsOrFind)
+{
+    network.AddStation<Palette>();
+    network.AddStation<PaletteUser>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Seen::Calls, (std::vector<std::string>{std::format("provided true, red {}, green false", 0xFF0000)}));
+}
+
+TEST_F(ResourceTest, RequestHandlersCanBeConstMembersOrGenericLambdas)
+{
+    network.AddStation<Echoes>();
+    network.AddStation<Talker>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Seen::Calls, (std::vector<std::string>{"shout hey", "whisper psst"}));
+}
+
+TEST_F(ResourceTest, WithoutAResourceStationNothingIsProvided)
+{
+    network.AddStation<PaletteUser>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Seen::Calls, (std::vector<std::string>{"provided false, red -1, green false"}));
+}
+
+#ifdef NDEBUG
+TEST_F(ResourceTest, ARequestWithNoHandlerIsDroppedInReleaseBuilds)
+{
+    // debug builds assert at the Request instead
+    network.AddStation<Palette>();
+    network.AddStation<Talker>();
+
+    network.Tick(0.0);
+    EXPECT_EQ(Logged(Rail::LogType::Error, "has no request handler for"), 2);
+}
+#endif
 
 // ---- requests and lookups ----
 
@@ -613,18 +797,29 @@ namespace ResourceCheck
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Items.Parallel(tick, 0, [this](int&) { m_Textures.Request(LoadTexture{.Name = "x"}); });
+            m_Items.ParallelForEach(tick, 0, [this](int&) { m_Textures.Request(LoadTexture{.Name = "x"}); });
         }
 
         RAIL_RESOURCES(m_Textures, Texture);
         RAIL_DATA(m_Items, int);
     };
 
+    // adds two handlers for the same request type
+    class TwiceAccepted : public Rail::ResourceStation<Colour>
+    {
+    public:
+        TwiceAccepted()
+        {
+            AddRequestHandler([](const Shout&) {});
+            AddRequestHandler([](Shout) {});
+        }
+    };
+
     template <typename T>
     void RunWithTextures()
     {
         // route log messages to stderr so the death test can match them
-        Rail::Internal::SetLogCallback(
+        Rail::Detail::SetLogCallback(
             [](Rail::LogType, const char* msg)
             {
                 std::fprintf(stderr, "%s\n", msg);
@@ -638,12 +833,36 @@ namespace ResourceCheck
     }
 }
 
-TEST(ResourceDeathTest, RequestingATypeTheResourceStationDoesntTakeExits)
+TEST(ResourceDeathTest, RequestingATypeWithNoHandlerExits)
 {
     EXPECT_EXIT(
         RunWithTextures<WrongRequest>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "resources don't take requests of type"
+        "has no request handler for"
+    );
+}
+
+TEST(ResourceDeathTest, AddingTwoHandlersForATypeExits)
+{
+    EXPECT_EXIT(RunWithTextures<TwiceAccepted>(), ::testing::ExitedWithCode(EXIT_FAILURE), "already has a request handler");
+}
+
+TEST(ResourceDeathTest, TwoNamesWithTheSameHashExit)
+{
+    // real collisions are too rare to find by hand, so this hands the table two names for one hash
+    EXPECT_EXIT(
+        {
+            Rail::Detail::SetLogCallback(
+                [](Rail::LogType, const char* msg)
+                {
+                    std::fprintf(stderr, "%s\n", msg);
+                }
+            );
+            Rail::Detail::RememberIdName(42, "textures/rock.png");
+            Rail::Detail::RememberIdName(42, "textures/sand.png");
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE),
+        "Rail::Id collision: 'textures/rock.png' and 'textures/sand.png'"
     );
 }
 

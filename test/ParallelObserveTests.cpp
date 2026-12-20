@@ -1,6 +1,6 @@
-// Tests for Read<T>::ParallelObserve.
+// Tests for ParallelForEach on read ports.
 //
-// ParallelObserve(tick, chunkSize, fn) calls fn(const T&) once for every unhandled event, splitting the events into
+// ParallelForEach(tick, chunkSize, fn) on a read port calls fn(const T&) once for every unhandled event, splitting the events into
 // chunks of chunkSize that may run on several threads. It must:
 // - visit every unhandled event exactly once, and skip handled ones, for any chunk size
 // - see the same events as Observe, on any number of threads
@@ -100,7 +100,7 @@ namespace
         std::set<std::thread::id> Threads;
     };
 
-    // records every event it is given through ParallelObserve. Id lets several of them share a stage
+    // records every event it is given through ParallelForEach. Id lets several of them share a stage
     template <int Id = 0>
     class ParallelObserver : public Rail::Station
     {
@@ -114,7 +114,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelObserve(
+            m_In.ParallelForEach(
                 tick,
                 m_ChunkSize,
                 [this](const Ping& ping)
@@ -151,7 +151,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelObserve(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](const Ping& ping)
@@ -187,7 +187,7 @@ namespace
         std::vector<int>* m_Seen;
     };
 
-    // throws from inside ParallelObserve when it sees an event with x == throwOn, or on every event if throwOn < 0
+    // throws from inside ParallelForEach when it sees an event with x == throwOn, or on every event if throwOn < 0
     class ThrowingObserver : public Rail::Station
     {
     public:
@@ -198,7 +198,7 @@ namespace
         void OnTick(Rail::TickContext tick) override
         {
             ++*m_Ticks;
-            m_In.ParallelObserve(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](const Ping& ping)
@@ -217,13 +217,13 @@ namespace
         std::atomic<int>* m_Ticks;
     };
 
-    // emits from inside ParallelObserve, which is not allowed
+    // emits from inside ParallelForEach, which is not allowed
     class EmitsWhileObserving : public Rail::Station
     {
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            m_In.ParallelObserve(
+            m_In.ParallelForEach(
                 tick,
                 DefaultChunkSize,
                 [this](const Ping& ping)
@@ -243,7 +243,7 @@ namespace
         return std::max<std::size_t>(1, std::thread::hardware_concurrency());
     }
 
-    // the parameter is the thread count passed to SetNumberOfWorkers; 0 keeps the default
+    // the parameter is the thread count passed to SetThreadCount; 0 keeps the default
     class ParallelObserve : public ::testing::TestWithParam<std::size_t>
     {
     protected:
@@ -255,7 +255,7 @@ namespace
             }
             if (GetParam() != 0)
             {
-                network.SetNumberOfWorkers(GetParam());
+                network.SetThreadCount(GetParam());
             }
         }
 
@@ -299,7 +299,7 @@ TEST_P(ParallelObserve, VisitsEveryEventExactlyOnce)
         Rail::Network local;
         if (GetParam() != 0)
         {
-            local.SetNumberOfWorkers(GetParam());
+            local.SetThreadCount(GetParam());
         }
         local.AddStation<PingSource>(count);
         local.AddStation<ParallelObserver<>>(&visits);
@@ -323,7 +323,7 @@ TEST_P(ParallelObserve, AnyChunkSizeVisitsEveryEventExactlyOnce)
         Rail::Network local;
         if (GetParam() != 0)
         {
-            local.SetNumberOfWorkers(GetParam());
+            local.SetThreadCount(GetParam());
         }
         local.AddStation<PingSource>(Count);
         local.AddStation<ParallelObserver<>>(&visits, std::chrono::microseconds(0), chunkSize);

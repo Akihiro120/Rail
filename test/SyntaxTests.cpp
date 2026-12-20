@@ -42,7 +42,7 @@ namespace SyntaxCheck
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            m_Out.Emit({.Number = static_cast<int>(tick.Tick)});
+            m_Out.Emit({.Number = static_cast<int>(tick.Number)});
         }
 
     private:

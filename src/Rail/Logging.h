@@ -105,7 +105,7 @@ namespace Rail
         return "?????";
     }
 
-    namespace Internal
+    namespace Detail
     {
         inline std::atomic<LogCallback> s_LogCallback = nullptr;
         inline std::atomic<LogMessageCallback> s_LogMessageCallback = nullptr;
@@ -187,7 +187,7 @@ namespace Rail
     // everything
     inline void SetLogLevel(LogType level)
     {
-        Internal::s_AppLevel.store(level);
+        Detail::s_AppLevel.store(level);
     }
 
     // Rail's own messages are printed by type. by default only its errors are (Validation, Error and Fatal); these opt
@@ -195,13 +195,13 @@ namespace Rail
     template <std::same_as<LogType>... Types>
     inline void EnableRailLogs(Types... types)
     {
-        Internal::s_RailTypes.fetch_or((Internal::LogTypeBit(types) | ... | 0u));
+        Detail::s_RailTypes.fetch_or((Detail::LogTypeBit(types) | ... | 0u));
     }
 
     template <std::same_as<LogType>... Types>
     inline void DisableRailLogs(Types... types)
     {
-        Internal::s_RailTypes.fetch_and(~(Internal::LogTypeBit(types) | ... | 0u));
+        Detail::s_RailTypes.fetch_and(~(Detail::LogTypeBit(types) | ... | 0u));
     }
 
     // exactly these types of Rail's messages are printed
@@ -210,9 +210,9 @@ namespace Rail
         unsigned bits = 0;
         for (LogType type : types)
         {
-            bits |= Internal::LogTypeBit(type);
+            bits |= Detail::LogTypeBit(type);
         }
-        Internal::s_RailTypes.store(bits);
+        Detail::s_RailTypes.store(bits);
     }
 
     inline void EnableAllRailLogs()
@@ -223,12 +223,12 @@ namespace Rail
     // back to printing only Rail's errors
     inline void ResetRailLogs()
     {
-        Internal::s_RailTypes.store(Internal::DefaultRailLogTypes);
+        Detail::s_RailTypes.store(Detail::DefaultRailLogTypes);
     }
 
     inline bool IsRailLogEnabled(LogType type)
     {
-        return (Internal::s_RailTypes.load() & Internal::LogTypeBit(type)) != 0;
+        return (Detail::s_RailTypes.load() & Detail::LogTypeBit(type)) != 0;
     }
 
     // ready-made callback that prints to the terminal: a timestamp, the type, and the message, with Rail's own messages
@@ -275,29 +275,36 @@ namespace Rail
     template <typename... Args>
     inline void Log(LogType type, std::format_string<Args...> fmt, Args&&... args)
     {
-        Internal::Log<Args...>(type, LogSource::App, false, fmt, std::forward<Args>(args)...);
+        Detail::Log<Args...>(type, LogSource::App, false, fmt, std::forward<Args>(args)...);
     }
 
     // sets the process-wide callback that receives every message that passes the levels
     inline void SetLogCallback(LogCallback callback)
     {
-        Internal::SetLogCallback(callback);
-        Internal::Log(LogType::Info, LogSource::Rail, false, "Enabled log callback");
+        Detail::SetLogCallback(callback);
+        Detail::Log(LogType::Info, LogSource::Rail, false, "Enabled log callback");
     }
 
     inline void SetLogCallback(LogMessageCallback callback)
     {
-        Internal::SetLogCallback(callback);
-        Internal::Log(LogType::Info, LogSource::Rail, false, "Enabled log callback");
+        Detail::SetLogCallback(callback);
+        Detail::Log(LogType::Info, LogSource::Rail, false, "Enabled log callback");
     }
 
     inline void SetLogCallback(std::nullptr_t)
     {
-        Internal::SetLogCallback(nullptr);
+        Detail::SetLogCallback(nullptr);
+    }
+
+    // prints log messages to the terminal, through ColoredConsoleLogCallback. the callback is shared by the whole
+    // program, so this replaces one set before
+    inline void EnableConsoleLogging()
+    {
+        SetLogCallback(ColoredConsoleLogCallback);
     }
 }
 
-#define RAIL_ASSERT_LOG_CALLBACK() assert(::Rail::Internal::HasLogCallback())
+#define RAIL_ASSERT_LOG_CALLBACK() assert(::Rail::Detail::HasLogCallback())
 
 #ifdef NDEBUG
 #define RAIL_ASSERT(x, ...)                                                                                            \
@@ -312,7 +319,7 @@ namespace Rail
     {                                                                                                                  \
         if (!(x))                                                                                                      \
         {                                                                                                              \
-            ::Rail::Internal::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, true, __VA_ARGS__);            \
+            ::Rail::Detail::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, true, __VA_ARGS__);            \
             std::_Exit(EXIT_FAILURE);                                                                                  \
         }                                                                                                              \
     } while (0)
@@ -327,12 +334,12 @@ namespace Rail
 #define RAIL_ERROR(...) ::Rail::Log(::Rail::LogType::Error, __VA_ARGS__)
 
 // Rail's own messages, filtered by EnableRailLogs and the functions next to it
-#define RAIL_INTERNAL_LOG(...) ::Rail::Internal::Log(::Rail::LogType::Log, ::Rail::LogSource::Rail, false, __VA_ARGS__)
-#define RAIL_INTERNAL_INFO(...) ::Rail::Internal::Log(::Rail::LogType::Info, ::Rail::LogSource::Rail, false, __VA_ARGS__)
-#define RAIL_INTERNAL_WARN(...) ::Rail::Internal::Log(::Rail::LogType::Warn, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_LOG(...) ::Rail::Detail::Log(::Rail::LogType::Log, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_INFO(...) ::Rail::Detail::Log(::Rail::LogType::Info, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+#define RAIL_INTERNAL_WARN(...) ::Rail::Detail::Log(::Rail::LogType::Warn, ::Rail::LogSource::Rail, false, __VA_ARGS__)
 #define RAIL_INTERNAL_VALIDATION(...)                                                                                  \
-    ::Rail::Internal::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+    ::Rail::Detail::Log(::Rail::LogType::Validation, ::Rail::LogSource::Rail, false, __VA_ARGS__)
 #define RAIL_INTERNAL_ERROR(...)                                                                                       \
-    ::Rail::Internal::Log(::Rail::LogType::Error, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+    ::Rail::Detail::Log(::Rail::LogType::Error, ::Rail::LogSource::Rail, false, __VA_ARGS__)
 #define RAIL_INTERNAL_FATAL(...)                                                                                       \
-    ::Rail::Internal::Log(::Rail::LogType::Fatal, ::Rail::LogSource::Rail, false, __VA_ARGS__)
+    ::Rail::Detail::Log(::Rail::LogType::Fatal, ::Rail::LogSource::Rail, false, __VA_ARGS__)

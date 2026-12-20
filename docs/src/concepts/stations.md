@@ -54,7 +54,7 @@ first tick or between ticks.
 | `OnTick(Rail::TickContext tick)` | every tick while the Station is active |
 | `OnDetach()` | once, when the Station is removed or the network is destroyed |
 
-`tick.Tick` is the tick number, starting at 0, and `tick.DeltaTime` is the time passed to `Network::Tick`.
+`tick.Number` is the tick number, starting at 0, and `tick.DeltaTime` is the time passed to `Network::Tick`.
 
 ## Active or not
 

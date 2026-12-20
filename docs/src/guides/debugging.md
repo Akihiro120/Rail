@@ -5,7 +5,7 @@
 All of Rail's messages go to one callback, shared by the whole program. Until you set one, nothing is printed.
 
 ```cpp
-network.EnableDefaultCallbacks();                         // print to the terminal
+Rail::EnableConsoleLogging();                         // print to the terminal
 Rail::SetLogCallback(Rail::ColoredConsoleLogCallback);    // the same, before the network exists
 ```
 
@@ -146,7 +146,7 @@ ticking, and don't throw from them. The end hook runs even when the Station thro
 
 ## Debugging tips
 
-- **Reproduce on one thread.** `network.SetNumberOfWorkers(1)` gives the same results as any thread count, and runs
+- **Reproduce on one thread.** `network.SetThreadCount(1)` gives the same results as any thread count, and runs
   everything on the calling thread, which is easier to step through.
 - **Use a debug build** while developing. The asserts catch emitting inside parallel loops, misuse of `Single()` and
   similar mistakes at the line where they happen.

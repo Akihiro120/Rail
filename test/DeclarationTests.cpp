@@ -201,7 +201,7 @@ namespace DeclTest
         }
     };
 
-    // records Count() and HasEvents() for pings
+    // records Size() and whether there are any pings
     class Counter : public Rail::Station
     {
     public:
@@ -209,8 +209,8 @@ namespace DeclTest
 
         void OnTick(Rail::TickContext) override
         {
-            Seen::Counts.push_back(m_PingIn.Count());
-            Seen::HasEvents.push_back(m_PingIn.Any());
+            Seen::Counts.push_back(m_PingIn.Size());
+            Seen::HasEvents.push_back(!m_PingIn.Empty());
         }
     };
 
@@ -282,7 +282,7 @@ namespace DeclTest
 
         CountsInConstructor()
         {
-            (void)m_PingIn.Count();
+            (void)m_PingIn.Size();
         }
     };
 }
@@ -410,7 +410,7 @@ namespace
     template <typename T> void AddStationAlone()
     {
         // route log messages to stderr so the death test can match them
-        Rail::Internal::SetLogCallback(
+        Rail::Detail::SetLogCallback(
             [](Rail::LogType, const char* msg)
             {
                 std::fprintf(stderr, "%s\n", msg);
@@ -885,7 +885,7 @@ TEST(PortDeathTest, CountingInConstructorExits)
     EXPECT_EXIT(
         AddStationAlone<DeclTest::CountsInConstructor>(),
         ::testing::ExitedWithCode(EXIT_FAILURE),
-        "Count called before OnAttach"
+        "Size called before OnAttach"
     );
 }
 

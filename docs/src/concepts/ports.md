@@ -22,8 +22,8 @@ for (const Hit& hit : m_Hits)              // every unhandled Hit this tick
 {
 }
 
-if (m_Hits.Any()) { }                       // is there at least one?
-std::size_t count = m_Hits.Count();         // how many
+if (!m_Hits.Empty()) { }                    // is there at least one?
+std::size_t count = m_Hits.Size();         // how many
 const Hit& third = m_Hits[2];               // by position
 const Hit* last = m_Hits.Latest();          // the newest one, or nullptr
 const Hit& only = m_Hits.Single();          // exactly one (asserted in debug builds)

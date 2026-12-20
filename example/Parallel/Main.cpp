@@ -16,7 +16,7 @@
 // or reorders work shows up as a FAILED check rather than just a different number.
 //
 // Usage: Parallel [ticks] [iterations] [threads]
-// threads is passed to SetNumberOfWorkers and counts the thread calling Tick. Default: Rail's default,
+// threads is passed to SetThreadCount and counts the thread calling Tick. Default: Rail's default,
 // half the hardware threads. Build in Release for meaningful numbers.
 
 #include <Rail.h>
@@ -118,7 +118,7 @@ public:
         BusyTimer timer(m_Stats);
         for (int i = 0; i < m_Params.EventsPerTick; ++i)
         {
-            m_Out.Emit(Job<N>{.X = Seed(N, tick.Tick, i)});
+            m_Out.Emit(Job<N>{.X = Seed(N, tick.Number, i)});
         }
     }
 
@@ -348,7 +348,7 @@ namespace
         std::vector<StationStats> stats(layout.Stations);
 
         Rail::Network network;
-        network.SetNumberOfWorkers(threads);
+        network.SetThreadCount(threads);
         layout.Build(network, params, stats.data());
 
         auto start = Clock::now();

@@ -113,7 +113,7 @@ namespace
     {
         std::array<Mode, Types> Modes{};
         bool MainThreaded = false;
-        bool ParallelLoops = false; // ParallelObserve and ParallelDispatch instead of Observe and Dispatch
+        bool ParallelLoops = false; // ParallelForEach on its ports instead of looping over them
         int Emits = 0;              // per written type, per tick
         int AttachEmits = 0;        // per written type, in OnAttach
         int DataSize = 0;           // elements in its RAIL_DATA, updated with Parallel every tick
@@ -521,30 +521,27 @@ namespace
         std::uint64_t Value = 0;
     };
 
-    Rail::Id ResourceId(std::uint64_t key)
+    Rail::Id<FuzzResource> FuzzResourceId(std::uint64_t key)
     {
-        Rail::Id id;
+        Rail::Id<FuzzResource> id;
         id.Value = key + 1;
         return id;
     }
 
     // the resource station every network has
-    class FuzzResources : public Rail::ResourceStation<FuzzResource, StoreResource>
+    class FuzzResources : public Rail::ResourceStation<FuzzResource>
     {
     public:
-        const FuzzResource* Find(Rail::Id id) const override
+        FuzzResources()
         {
-            auto it = m_Values.find(id);
-            return it == m_Values.end() ? nullptr : &it->second;
+            AddRequestHandler(&FuzzResources::Store);
         }
 
     private:
-        void OnRequest(StoreResource&& store) override
+        void Store(StoreResource&& store)
         {
-            m_Values[ResourceId(store.Key)] = FuzzResource{store.Value};
+            Set(FuzzResourceId(store.Key), FuzzResource{store.Value});
         }
-
-        std::unordered_map<Rail::Id, FuzzResource> m_Values;
     };
 
     class FuzzStation : public Rail::Station
@@ -574,7 +571,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            bool failing = m_Plan.FailsOn(tick.Tick);
+            bool failing = m_Plan.FailsOn(tick.Number);
             if (failing && m_Plan.FailMode == Fail::AtStart)
             {
                 throw std::runtime_error("fuzz station failed at the start of its tick");
@@ -586,21 +583,21 @@ namespace
             {
                 for (std::uint64_t key = 0; key < ResourceKeys; key++)
                 {
-                    if (const FuzzResource* found = m_Resources->Find(ResourceId(key)))
+                    if (const FuzzResource* found = m_Resources->Find(FuzzResourceId(key)))
                     {
                         sum += FoundValue(key, found->Value);
                     }
                 }
             }
 
-            m_Data.Parallel(tick, 8, [sum](std::uint64_t& value) { value = Mix(value + sum); });
+            m_Data.ParallelForEach(tick, 8, [sum](std::uint64_t& value) { value = Mix(value + sum); });
             m_Out->Sum = Mix(m_Out->Sum ^ sum);
 
-            EmitAll(tick.Tick, sum, std::make_index_sequence<Types>{});
+            EmitAll(tick.Number, sum, std::make_index_sequence<Types>{});
             if (m_Resources)
             {
                 m_Resources->Request(
-                    StoreResource{.Key = ResourceKey(sum), .Value = ResourceValue(sum, tick.Tick, m_Plan.Id)}
+                    StoreResource{.Key = ResourceKey(sum), .Value = ResourceValue(sum, tick.Number, m_Plan.Id)}
                 );
             }
 
@@ -685,7 +682,7 @@ namespace
                 if (m_Plan.ParallelLoops)
                 {
                     std::atomic<std::uint64_t> sum{0};
-                    ports.Read->ParallelObserve(
+                    ports.Read->ParallelForEach(
                         tick, 2, [&sum](const FuzzEvent<N>& event) { sum.fetch_add(Mix(event.Value), std::memory_order_relaxed); }
                     );
                     return sum.load();
@@ -715,7 +712,7 @@ namespace
                 if (m_Plan.ParallelLoops)
                 {
                     std::atomic<std::uint64_t> sum{0};
-                    ports.Modify->ParallelDispatch(
+                    ports.Modify->ParallelForEach(
                         tick, 2, [&sum, &change](Rail::EventRef<FuzzEvent<N>> event)
                         { sum.fetch_add(change(event, SeenValue(event->Value, 0, false)), std::memory_order_relaxed); }
                     );
@@ -795,7 +792,7 @@ namespace
         std::vector<int> removedActive; // -1 while a station is in the network, else whether it was active
         {
             Rail::Network network;
-            network.SetNumberOfWorkers(threads);
+            network.SetThreadCount(threads);
             network.AddStation<FuzzResources>();
             for (const StationPlan& plan : script.Initial)
             {

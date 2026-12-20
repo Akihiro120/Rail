@@ -45,7 +45,7 @@ namespace Rail
         }
 
         // whether a resource station provides this type
-        bool Available() const
+        bool IsProvided() const
         {
             return m_Provider != nullptr;
         }
@@ -127,17 +127,17 @@ namespace Rail
 
         // the resource with this id, or nullptr if it doesn't exist or no resource station provides T. it doesn't
         // change during a tick; don't keep the pointer for a later one
-        const T* Find(Id id) const
+        const T* Find(Id<T> id) const
         {
             if (m_Provider == nullptr)
             {
                 return nullptr;
             }
 
-            return static_cast<const ResourceProvider<T>*>(m_Provider)->Find(id);
+            return static_cast<const ResourceStation<T>*>(m_Provider)->Find(id);
         }
 
-        bool Contains(Id id) const
+        bool Contains(Id<T> id) const
         {
             return Find(id) != nullptr;
         }
@@ -145,20 +145,20 @@ namespace Rail
         // queues a request for the resource station, delivered after this tick. requests from Stations added earlier
         // are delivered first, and each Station's in the order it made them
         template <typename R>
-        void Request(R&& request)
+        void Request(R request)
         {
-            using Type = std::remove_cvref_t<R>;
+            using Type = R;
 
             RAIL_ASSERT(p_Station->m_EventStore, "Request called before OnAttach?");
             RAIL_ASSERT(!Detail::t_InParallelLoop, "Request called inside a parallel loop");
             RAIL_ASSERT(
                 m_Provider == nullptr || m_Provider->Accepts(typeid(Type)),
-                "{} resources don't take requests of type {}",
-                Detail::TypeName<T>(),
+                "{} has no request handler for {}; add one with AddRequestHandler",
+                m_Provider->Name(),
                 Detail::TypeName<Type>()
             );
 
-            Stage(std::make_unique<QueuedRequest<Type>>(Type(std::forward<R>(request))));
+            Stage(std::make_unique<QueuedRequest<Type>>(std::move(request)));
         }
     };
 }

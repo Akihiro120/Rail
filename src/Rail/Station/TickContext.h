@@ -12,7 +12,7 @@ namespace Rail
         friend class Network;
         friend class ThreadPool;
 
-        std::uint64_t Tick = 0;
+        std::uint64_t Number = 0; // ticks before this one: 0 on the first
         double DeltaTime = 0.0;
 
     private:

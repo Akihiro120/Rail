@@ -2,9 +2,9 @@
 //
 // A small particle simulation that uses the three parallel loops:
 //
-// - Data::Parallel     Simulation keeps its particles in a RAIL_DATA and moves them all in parallel each tick
-// - ParallelDispatch   Muffler softens every bounce event in parallel, and handles the quiet ones
-// - ParallelObserve    Meter counts the loud bounces that are left, in parallel
+// - ParallelForEach  Simulation keeps its particles in a RAIL_DATA and moves them all in parallel each tick
+// - ParallelForEach  Muffler softens every bounce event in parallel, and handles the quiet ones
+// - ParallelForEach  Meter counts the loud bounces that are left, in parallel
 //
 // Each loop body only touches the one element it is given. Emitting events or adding particles is not allowed inside
 // a parallel loop, so Simulation does both on its own thread, before and after its loop.
@@ -63,7 +63,7 @@ class Emitter : public Rail::Station
 public:
     void OnTick(Rail::TickContext tick) override
     {
-        if (tick.Tick % 30 == 0)
+        if (tick.Number % 30 == 0)
         {
             m_Out.Emit(Spawn{.Count = 5'000});
         }
@@ -95,7 +95,7 @@ public:
 
         // 2. move every particle in parallel. each call gets one particle and touches nothing else
         float dt = static_cast<float>(tick.DeltaTime);
-        m_Particles.Parallel(
+        m_Particles.ParallelForEach(
             tick,
             0, // 0 lets Rail pick the chunk size
             [dt](Particle& particle)
@@ -148,7 +148,7 @@ class Muffler : public Rail::Station
 public:
     void OnTick(Rail::TickContext tick) override
     {
-        m_Bounces.ParallelDispatch(
+        m_Bounces.ParallelForEach(
             tick,
             0,
             [](Rail::EventRef<Bounce> bounce)
@@ -174,7 +174,7 @@ public:
     {
         // the loop runs on several threads, so the count is atomic
         std::atomic<int> loud = 0;
-        m_Bounces.ParallelObserve(
+        m_Bounces.ParallelForEach(
             tick,
             0,
             [&loud](const Bounce&)
@@ -204,7 +204,7 @@ public:
             m_LoudThisSecond += loud.Count;
         }
 
-        if ((tick.Tick + 1) % 60 == 0)
+        if ((tick.Number + 1) % 60 == 0)
         {
             std::size_t alive = 0;
             for (const Population& population : m_Population.Observe())
@@ -214,7 +214,7 @@ public:
 
             RAIL_LOG(
                 "{:>2}s  {:>6} particles alive, {:>5} loud bounces this second",
-                (tick.Tick + 1) / 60,
+                (tick.Number + 1) / 60,
                 alive,
                 m_LoudThisSecond
             );

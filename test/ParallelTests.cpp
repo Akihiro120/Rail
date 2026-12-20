@@ -55,7 +55,7 @@ namespace
         {
             for (int i = 0; i < m_Count; ++i)
             {
-                m_Out.Emit(Value<N>{.X = SourceValue(tick.Tick, i)});
+                m_Out.Emit(Value<N>{.X = SourceValue(tick.Number, i)});
             }
         }
 
@@ -149,7 +149,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == m_Tick)
+            if (tick.Number == m_Tick)
             {
                 m_Exit.Emit(Rail::NetworkEvents::Exit{});
             }
@@ -300,7 +300,7 @@ namespace
                 return false;
             }
 
-            network.SetNumberOfWorkers(workers);
+            network.SetThreadCount(workers);
             return true;
         }
 

@@ -39,7 +39,7 @@ namespace
         void SetUp() override
         {
             Seen::Reset();
-            network.SetNumberOfWorkers(std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
+            network.SetThreadCount(std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
         }
 
         LogCapture logs;
@@ -355,7 +355,7 @@ TEST(WriteShared, ResultsAreTheSameOnEveryThreadCount)
         Seen::Reset();
         {
             Rail::Network local;
-            local.SetNumberOfWorkers(threads);
+            local.SetThreadCount(threads);
             local.AddStation<SharedWriter<1, 3, 3>>();
             local.AddStation<SharedWriter<4, 3>>();
             local.AddStation<PlainWriter<10>>();

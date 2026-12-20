@@ -27,7 +27,7 @@ namespace Rail
             }
         }
 
-        void Emit(T&& event)
+        void Emit(T event)
         {
             RAIL_ASSERT(p_Station->m_EventStore, "Produce called before OnAttach?");
             RAIL_ASSERT(!Detail::t_InParallelLoop, "Emit called inside a parallel loop");

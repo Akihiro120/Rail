@@ -31,7 +31,7 @@ class Physics : public Rail::Station
     void OnTick(Rail::TickContext tick) override
     {
         float dt = static_cast<float>(tick.DeltaTime);
-        m_Bodies.Parallel(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
+        m_Bodies.ParallelForEach(tick, 0, [dt](Body& body) { body.Position += body.Velocity * dt; });
     }
 };
 ```
@@ -43,9 +43,9 @@ range-`for`.
 
 | Loop | Calls `fn` with | Over |
 | --- | --- | --- |
-| `m_Data.Parallel(tick, chunkSize, fn)` | `T&` | every element of a `RAIL_DATA` |
-| `m_In.ParallelObserve(tick, chunkSize, fn)` | `const T&` | every unhandled event of a read port |
-| `m_In.ParallelDispatch(tick, chunkSize, fn)` | `Rail::EventRef<T>` | every unhandled event of a modify port |
+| `m_Data.ParallelForEach(tick, chunkSize, fn)` | `T&` | every element of a `RAIL_DATA` |
+| `m_In.ParallelForEach(tick, chunkSize, fn)` | `const T&` | every unhandled event of a read port |
+| `m_In.ParallelForEach(tick, chunkSize, fn)` | `Rail::EventRef<T>` | every unhandled event of a modify port |
 
 Pass the `tick` your `OnTick` received; it tells the loop which thread pool to use.
 
@@ -68,7 +68,7 @@ can keep one resource per chunk and use it without locks:
 ```cpp
 std::array<std::vector<Contact>, Rail::MaxChunks> contacts;
 
-m_Bodies.Parallel(tick, 0, [&contacts](Body& body, std::size_t chunk) {
+m_Bodies.ParallelForEach(tick, 0, [&contacts](Body& body, std::size_t chunk) {
     if (Touching(body))
     {
         contacts[chunk].push_back(Contact{&body});
@@ -90,7 +90,7 @@ This is how you give each thread its own command buffer when recording GPU comma
   a per-chunk slot.
 - **Don't emit inside a loop.** Collect what you need, then emit after the loop. Debug builds assert.
 - **Don't add or remove elements of a `RAIL_DATA` while it's looping over itself.** Debug builds assert.
-- `Handle()` inside `ParallelDispatch` hides the event from later Stations, not from the rest of the same loop.
+- `Handle()` inside `ParallelForEach` on a modify port hides the event from later Stations, not from the rest of the same loop.
 - Loops in a [main-threaded Station](../concepts/stations.md#running-on-the-main-thread) run on the calling thread.
 - If `fn` throws, the loop still finishes, and the first exception is rethrown on the Station's thread.
 

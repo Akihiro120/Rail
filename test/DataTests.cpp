@@ -85,7 +85,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Bodies.Parallel(tick, m_ChunkSize, m_Step);
+            m_Bodies.ParallelForEach(tick, m_ChunkSize, m_Step);
         }
 
     private:
@@ -109,7 +109,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Bodies.Parallel(tick, DefaultChunkSize, m_Step);
+            m_Bodies.ParallelForEach(tick, DefaultChunkSize, m_Step);
         }
 
     private:
@@ -123,7 +123,7 @@ namespace
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            m_Values.Parallel(tick, DefaultChunkSize, [](int& value) { ++value; });
+            m_Values.ParallelForEach(tick, DefaultChunkSize, [](int& value) { ++value; });
         }
 
     private:
@@ -174,7 +174,7 @@ namespace
         return std::max<std::size_t>(1, std::thread::hardware_concurrency());
     }
 
-    // the parameter is the thread count passed to SetNumberOfWorkers; 0 keeps the default
+    // the parameter is the thread count passed to SetThreadCount; 0 keeps the default
     class DataParallel : public ::testing::TestWithParam<std::size_t>
     {
     protected:
@@ -191,7 +191,7 @@ namespace
         {
             if (GetParam() != 0)
             {
-                target.SetNumberOfWorkers(GetParam());
+                target.SetThreadCount(GetParam());
             }
         }
 
@@ -621,7 +621,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            m_Bodies.Parallel(tick, DefaultChunkSize, [this](Body& body) { m_Out.Emit(Ping{.x = body.Id}); });
+            m_Bodies.ParallelForEach(tick, DefaultChunkSize, [this](Body& body) { m_Out.Emit(Ping{.x = body.Id}); });
         }
 
     private:
@@ -676,7 +676,7 @@ TEST(DataDeathTest, LoopingAgainInsideItsOwnLoopExits)
     EXPECT_EXIT(
         RunOneTick(
             [](Body&, Rail::Data<Body>& bodies, const Rail::TickContext& tick)
-            { bodies.Parallel(tick, DefaultChunkSize, [](Body&) {}); }
+            { bodies.ParallelForEach(tick, DefaultChunkSize, [](Body&) {}); }
         ),
         ::testing::ExitedWithCode(EXIT_FAILURE),
         ""

@@ -94,8 +94,8 @@ namespace ListenTest
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            Seen::Calls.push_back("remover tick " + std::to_string(tick.Tick));
-            if (tick.Tick == 1)
+            Seen::Calls.push_back("remover tick " + std::to_string(tick.Number));
+            if (tick.Number == 1)
             {
                 m_Out.Emit(RemoveRequest{.Station = this});
             }
@@ -115,7 +115,7 @@ namespace ListenTest
     public:
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == 0)
+            if (tick.Number == 0)
             {
                 m_Out.Emit(AddRequest{});
             }
@@ -335,7 +335,7 @@ TEST(ListenerDeathTest, TickingFromAListenerExits)
     EXPECT_EXIT(
         {
             // route log messages to stderr so the death test can match them
-            Rail::Internal::SetLogCallback(
+            Rail::Detail::SetLogCallback(
                 [](Rail::LogType, const char* msg)
                 {
                     std::fprintf(stderr, "%s\n", msg);

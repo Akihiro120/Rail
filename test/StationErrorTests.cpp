@@ -36,7 +36,7 @@ namespace
         void OnTick(Rail::TickContext tick) override
         {
             ++*m_Ticks;
-            if (tick.Tick == m_ThrowOn)
+            if (tick.Number == m_ThrowOn)
             {
                 throw std::runtime_error(std::format("thrower {} failed", Id));
             }
@@ -196,7 +196,7 @@ namespace
             {
                 GTEST_SKIP() << "needs " << GetParam() << " hardware threads";
             }
-            network.SetNumberOfWorkers(GetParam());
+            network.SetThreadCount(GetParam());
         }
 
         LogCapture logs;

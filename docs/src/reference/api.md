@@ -12,12 +12,11 @@ Everything is in the `Rail` namespace, and `#include "Rail.h"` brings it all in.
 | `void Tick(double dt)` | runs every active Station once; `dt` becomes `tick.DeltaTime` |
 | `bool IsRunning() const` | `false` once `Exit()` is called or an unhandled `NetworkEvents::Exit` was emitted |
 | `void Exit()` | makes `IsRunning()` return `false` |
-| `void SetNumberOfWorkers(std::size_t n)` | threads in total, counting the caller; once, before the first tick |
+| `void SetThreadCount(std::size_t n)` | threads in total, counting the caller; once, before the first tick |
 | `void AddListener(fn)` | calls `fn(Network&, const T&)` for every unhandled `T` after each tick; `T` comes from `fn` |
 | `void AddListener<T>(fn)` | the same, with `T` written out (needed for generic lambdas) |
 | `void SetProfilerHooks(onBegin, onEnd)` | called with each Station's name around its `OnTick`, on its thread |
 | `std::string DumpGraph()` | the schedule as a Mermaid flowchart, with the event types behind each dependency |
-| `void EnableDefaultCallbacks()` | sets the log callback to `ColoredConsoleLogCallback` |
 
 Only one `Network` can exist at a time.
 
@@ -30,28 +29,32 @@ Only one `Network` can exist at a time.
 | `virtual void OnDetach()` | once, when removed or when the network is destroyed |
 | `void Activate()`, `Deactivate()`, `Toggle()` | switch ticking on and off |
 | `bool IsActive() const` | whether it ticks |
-| `std::string_view GetName() const` | the Station's type name |
+| `std::string_view Name() const` | the Station's type name |
 | `RAIL_MAIN_THREADED()` | inside the class: always run on the thread that calls `Tick` |
 
 ## Resources
 
 | Name | Does |
 | --- | --- |
-| `Rail::Id("name")` | a resource's id: a compile-time hash of its name, usable as an `unordered_map` key |
-| `Rail::ResourceStation<T, Requests...>` | base of a Station that owns every `T` and takes the listed request types |
-| `const T* Find(Rail::Id) const override` | in a resource station: look one up; called from any thread during a tick |
-| `void OnRequest(R&& request) override` | in a resource station: one per request type, after the tick |
-| `void OnUpdate() override` | in a resource station: after each tick's requests, while nothing else runs |
+| `Rail::Id<T>("name")` | the id of a resource of type `T`: a compile-time hash of its name, usable as an `unordered_map` key; ids of different types don't mix |
+| `ResourceId("name")` | inside a resource station: the same as `Rail::Id<T>("name")` for its own `T` |
+| `id.Name()`, `std::format("{}", id)` | the name it was made from, in debug builds; release builds print the hash |
+| `Rail::ResourceStation<T>` | base of a Station that owns every `T`; one per type |
+| `Set(id, resource)`, `Remove(id)`, `Get(id)`, `All()` | in a resource station: the built-in storage, changed only between ticks |
+| `AddRequestHandler(handler)` | in a resource station: opt in to requests of the handler's parameter type |
+| `AddRequestHandler<R>(handler)` | the same, with the type written out, for generic lambdas |
+| `void OnAfterTick() override` | in a resource station: optional, after each tick's requests, while nothing else runs |
+| `const T* Find(ResourceId) const override` | in a resource station: optional, to keep resources in your own storage |
 | `RAIL_RESOURCES(name, T)` | in any Station: `Rail::Resources<T> name{this}` |
 | `Find(id)`, `Contains(id)` | look a resource up; `nullptr` or `false` if it doesn't exist |
-| `Request(request)` | queue a request, delivered after this tick |
-| `Available()` | whether a resource station provides `T` |
+| `Request(request)` | send a request, handled after this tick |
+| `IsProvided()` | whether a resource station provides `T` |
 
 ## `Rail::TickContext`
 
 | Member | |
 | --- | --- |
-| `std::uint64_t Tick` | the tick number, from 0 |
+| `std::uint64_t Number` | the tick number, from 0 |
 | `double DeltaTime` | the value passed to `Network::Tick` |
 
 ## Ports
@@ -71,11 +74,11 @@ Only one `Network` can exist at a time.
 | --- | --- |
 | `begin()`, `end()` | the unhandled events as `const T&`, for range-`for` and `std::views` |
 | `Observe()` | the same range |
-| `ParallelObserve(tick, chunkSize, fn)` | calls `fn(const T&)` or `fn(const T&, std::size_t chunk)` on the pool |
+| `ParallelForEach(tick, chunkSize, fn)` | calls `fn(const T&)` or `fn(const T&, std::size_t chunk)` on the pool |
 | `const T* Latest()` | the newest unhandled event, or `nullptr` |
 | `const T& Single()` | the only unhandled event; asserts in debug builds that there's exactly one |
-| `bool Any()` | whether there's at least one unhandled event |
-| `std::size_t Count()` | how many unhandled events there are |
+| `bool Empty()` | whether there are no unhandled events |
+| `std::size_t Size()` | how many unhandled events there are |
 | `const T& operator[](i)` | the `i`th unhandled event |
 
 ### `Modify<T>`
@@ -84,8 +87,8 @@ Only one `Network` can exist at a time.
 | --- | --- |
 | `begin()`, `end()` | the unhandled events as `EventRef<T>` |
 | `Dispatch()` | the same range |
-| `ParallelDispatch(tick, chunkSize, fn)` | calls `fn(EventRef<T>)` or `fn(EventRef<T>, std::size_t chunk)` on the pool |
-| `bool Any()`, `std::size_t Count()` | as for `Read` |
+| `ParallelForEach(tick, chunkSize, fn)` | calls `fn(EventRef<T>)` or `fn(EventRef<T>, std::size_t chunk)` on the pool |
+| `bool Empty()`, `std::size_t Size()` | as for `Read` |
 
 ### `EventRef<T>`
 
@@ -99,17 +102,17 @@ Only one `Network` can exist at a time.
 
 | Member | Does |
 | --- | --- |
-| `void Emit(T&& event)` | `Write`: seen by later Stations this tick. `WriteDefer`: by every Station next tick. `WriteShared`: like `Write`, alongside other shared writers |
+| `void Emit(T event)` | `Write`: seen by later Stations this tick. `WriteDefer`: by every Station next tick. `WriteShared`: like `Write`, alongside other shared writers |
 
 ### `Data<T>`
 
 | Member | Does |
 | --- | --- |
-| `Add(T&&)`, `Emplace(args...)` | append an element |
+| `Add(T value)`, `Emplace(args...)` | append an element |
 | `Remove(i)`, `RemoveIf(pred)`, `Clear()` | remove elements |
 | `Reserve(n)`, `Size()`, `Empty()` | capacity and size |
 | `operator[](i)`, `begin()`, `end()` | access |
-| `Parallel(tick, chunkSize, fn)` | calls `fn(T&)` or `fn(T&, std::size_t chunk)` on the pool |
+| `ParallelForEach(tick, chunkSize, fn)` | calls `fn(T&)` or `fn(T&, std::size_t chunk)` on the pool |
 
 ## Events
 
@@ -130,6 +133,7 @@ Only one `Network` can exist at a time.
 
 | Name | |
 | --- | --- |
+| `Rail::EnableConsoleLogging()` | sets the callback to `ColoredConsoleLogCallback`: print to the terminal |
 | `Rail::SetLogCallback(fn)` | sets the program-wide callback: `void(Rail::LogType, const char*)` or `void(const Rail::LogMessage&)` |
 | `Rail::ColoredConsoleLogCallback` | a ready-made callback that prints a timestamp, the type and the message |
 | `Rail::SetLogLevel(type)` | the lowest type of your own messages that's passed on (default `Log`, everything) |

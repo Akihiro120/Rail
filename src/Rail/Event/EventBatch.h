@@ -136,13 +136,14 @@ namespace Rail
             m_StagedNextEvents.clear();
         }
 
-        // returns true if there are any unhandled events
-        bool Any() const
+        // whether there are no unhandled events
+        bool Empty() const
         {
-            return std::ranges::any_of(m_CurrentEvents, IsUnhandled);
+            return std::ranges::none_of(m_CurrentEvents, IsUnhandled);
         }
 
-        std::size_t Count() const
+        // the number of unhandled events
+        std::size_t Size() const
         {
             return std::ranges::count_if(m_CurrentEvents, IsUnhandled);
         }
@@ -163,16 +164,16 @@ namespace Rail
             return m_CurrentEvents | std::views::filter(IsUnhandled);
         }
 
-        // the index-th unhandled event, so it matches Count()
+        // the index-th unhandled event, so it matches Size()
         T& operator[](std::size_t index)
         {
-            RAIL_ASSERT(index < Count(), "Event index {} is out of range, there are {}", index, Count());
+            RAIL_ASSERT(index < Size(), "Event index {} is out of range, there are {}", index, Size());
             return std::ranges::next(Unhandled().begin(), index)->Event;
         }
 
         const T& operator[](std::size_t index) const
         {
-            RAIL_ASSERT(index < Count(), "Event index {} is out of range, there are {}", index, Count());
+            RAIL_ASSERT(index < Size(), "Event index {} is out of range, there are {}", index, Size());
             return std::ranges::next(Unhandled().begin(), index)->Event;
         }
 

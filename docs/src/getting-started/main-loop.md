@@ -25,7 +25,7 @@ class Window : public Rail::Station
 int main()
 {
     Rail::Network network;
-    network.EnableDefaultCallbacks(); // print Rail's log messages in color
+    Rail::EnableConsoleLogging(); // print Rail's log messages in color
     network.AddStation<Window>();
     // ... the rest of your Stations
 
@@ -64,7 +64,7 @@ while (network.IsRunning())
 }
 ```
 
-Inside a Station, `tick.DeltaTime` is the value you passed and `tick.Tick` counts ticks from 0.
+Inside a Station, `tick.DeltaTime` is the value you passed and `tick.Number` counts ticks from 0.
 
 ## Threads
 
@@ -72,7 +72,7 @@ By default Rail uses half the hardware threads, counting the thread that calls `
 
 ```cpp
 Rail::Network network;
-network.SetNumberOfWorkers(4); // 4 threads in total; 1 runs everything on the calling thread
+network.SetThreadCount(4); // 4 threads in total; 1 runs everything on the calling thread
 ```
 
 Call it once, before the first tick. The thread count can't change after the threads exist; a later call logs a

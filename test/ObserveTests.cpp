@@ -255,7 +255,7 @@ namespace
 
         void OnTick(Rail::TickContext) override
         {
-            for (std::size_t i = 0; i < m_PingIn.Count(); i++)
+            for (std::size_t i = 0; i < m_PingIn.Size(); i++)
             {
                 Observed::First.push_back(m_PingIn[i].x);
             }
@@ -497,7 +497,7 @@ namespace
     template <typename... Producers> void TickSingleRecorder()
     {
         // route log messages to stderr so the death test can match them
-        Rail::Internal::SetLogCallback(
+        Rail::Detail::SetLogCallback(
             [](Rail::LogType, const char* msg)
             {
                 std::fprintf(stderr, "%s\n", msg);

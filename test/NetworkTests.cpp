@@ -42,17 +42,17 @@ namespace
         Rail::Network network;
     };
 
-    template <char Name> class NamedStation : public Rail::Station
+    template <char Label> class NamedStation : public Rail::Station
     {
     public:
         void OnAttach() override
         {
-            Observed::Calls.push_back(std::string("attach ") + Name);
+            Observed::Calls.push_back(std::string("attach ") + Label);
         }
 
         void OnTick(Rail::TickContext tick) override
         {
-            Observed::Calls.push_back(std::string("tick ") + Name);
+            Observed::Calls.push_back(std::string("tick ") + Label);
         }
     };
 
@@ -145,7 +145,7 @@ TEST_F(NetworkTest, SetLogCallbackReceivesMessages)
     {
         ~ClearCallbackOnExit()
         {
-            Rail::Internal::SetLogCallback(nullptr);
+            Rail::Detail::SetLogCallback(nullptr);
         }
     } clearCallback;
 
@@ -160,19 +160,19 @@ TEST_F(NetworkTest, SetLogCallbackReceivesMessages)
     EXPECT_EQ(messages.back(), "Enabled log callback");
 }
 
-TEST_F(NetworkTest, EnableDefaultCallbacksPrintsLogsToTheConsole)
+TEST_F(NetworkTest, EnableConsoleLoggingPrintsLogsToTheConsole)
 {
     // the fixture's ~Network still logs on teardown, so put the callback back to none first
     struct ClearCallbackOnExit
     {
         ~ClearCallbackOnExit()
         {
-            Rail::Internal::SetLogCallback(nullptr);
+            Rail::Detail::SetLogCallback(nullptr);
         }
     } clearCallback;
 
-    network.EnableDefaultCallbacks();
-    EXPECT_EQ(Rail::Internal::s_LogMessageCallback.load(), &Rail::ColoredConsoleLogCallback);
+    Rail::EnableConsoleLogging();
+    EXPECT_EQ(Rail::Detail::s_LogMessageCallback.load(), &Rail::ColoredConsoleLogCallback);
 
     ::testing::internal::CaptureStdout();
     RAIL_INFO("hello {}", 1);
@@ -184,7 +184,7 @@ TEST_F(NetworkTest, EnableDefaultCallbacksPrintsLogsToTheConsole)
 
 TEST_F(NetworkTest, LoggingWithoutCallbackIsNoop)
 {
-    Rail::Internal::SetLogCallback(nullptr);
+    Rail::Detail::SetLogCallback(nullptr);
     RAIL_LOG("nobody is listening {}", 1);
     SUCCEED();
 }
@@ -339,7 +339,7 @@ namespace
 
         void OnTick(Rail::TickContext tick) override
         {
-            if (tick.Tick == ExitTick)
+            if (tick.Number == ExitTick)
             {
                 m_ExitOut.Emit(Rail::NetworkEvents::Exit{});
             }

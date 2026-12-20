@@ -124,7 +124,7 @@ namespace Rail
 
         // parallel
         template <typename Func>
-        void ParallelDispatch(const TickContext& tick, std::size_t reqSize, Func&& func)
+        void ParallelForEach(const TickContext& tick, std::size_t reqSize, Func&& func)
         {
             auto [numChunks, chunkSize] = CalculateChunkCount(m_Batch->GetCurrentSlots().size(), reqSize);
             auto state = DispatcherParallelState<Func>{
@@ -150,19 +150,20 @@ namespace Rail
             }
         }
 
-        bool Any() const
+        // whether there are no unhandled events
+        bool Empty() const
         {
-            RAIL_ASSERT(p_Station->m_EventStore, "HasEvents called before OnAttach?");
+            RAIL_ASSERT(p_Station->m_EventStore, "Empty called before OnAttach?");
 
-            return m_Batch->Any();
+            return m_Batch->Empty();
         }
 
-        // returns number of unhandled events
-        std::size_t Count() const
+        // the number of unhandled events
+        std::size_t Size() const
         {
-            RAIL_ASSERT(p_Station->m_EventStore, "Count called before OnAttach?");
+            RAIL_ASSERT(p_Station->m_EventStore, "Size called before OnAttach?");
 
-            return m_Batch->Count();
+            return m_Batch->Size();
         }
 
     private:

@@ -33,7 +33,7 @@ namespace Rail
             }
             catch (std::exception& e)
             {
-                RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", station->GetName(), e.what());
+                RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", station->Name(), e.what());
             }
         }
 
@@ -57,7 +57,7 @@ namespace Rail
             Validate();
             BuildGraph();
 
-            // the default thread count, unless SetNumberOfWorkers or an earlier rebuild already made the threads
+            // the default thread count, unless SetThreadCount or an earlier rebuild already made the threads
             if (!m_ThreadPool.ThreadsCreated())
             {
                 m_ThreadPool.CreateThreads();
@@ -151,7 +151,7 @@ namespace Rail
 
         // clear events
         m_EventStore.Clear();
-        m_Tick.Tick += 1;
+        m_Tick.Number += 1;
         m_Ticking = false;
 
         UpdateResources();
@@ -202,7 +202,7 @@ namespace Rail
                     {
                         RAIL_INTERNAL_WARN(
                             "{} requested {}, but no resource station provides {}; the request was dropped",
-                            station->GetName(),
+                            station->Name(),
                             request->Name(),
                             port->EventName
                         );
@@ -216,7 +216,7 @@ namespace Rail
             }
         }
 
-        // each resource station in add order: its requests, then its update, alone
+        // each resource station in add order: its requests, then its OnAfterTick, alone
         for (auto& station : m_Stations)
         {
             if (!station->m_ProvidesResources)
@@ -231,7 +231,7 @@ namespace Rail
                 if (!requests.empty())
                 {
                     RAIL_INTERNAL_WARN(
-                        "{} is inactive, so {} requests to it were dropped", provider->GetName(), requests.size()
+                        "{} is inactive, so {} requests to it were dropped", provider->Name(), requests.size()
                     );
                 }
                 continue;
@@ -239,7 +239,7 @@ namespace Rail
 
             if (m_OnStationBegin)
             {
-                m_OnStationBegin(provider->GetName());
+                m_OnStationBegin(provider->Name());
             }
 
             try
@@ -248,9 +248,9 @@ namespace Rail
                 {
                     if (!provider->Accepts(request->Type()))
                     {
-                        RAIL_INTERNAL_VALIDATION(
-                            "{} doesn't take requests of type {}; the request was dropped",
-                            provider->GetName(),
+                        RAIL_INTERNAL_ERROR(
+                            "{} has no request handler for {}; the request was dropped",
+                            provider->Name(),
                             request->Name()
                         );
                         continue;
@@ -259,25 +259,25 @@ namespace Rail
                     provider->Deliver(request->Type(), request->Data());
                 }
 
-                provider->OnUpdate();
+                provider->OnAfterTick();
                 provider->CommitChanges();
             }
             catch (const std::exception& e)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", provider->GetName(), e.what());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", provider->Name(), e.what());
                 provider->RollbackChanges();
                 provider->Deactivate();
             }
             catch (...)
             {
-                RAIL_INTERNAL_ERROR("{} threw and was deactivated", provider->GetName());
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated", provider->Name());
                 provider->RollbackChanges();
                 provider->Deactivate();
             }
 
             if (m_OnStationEnd)
             {
-                m_OnStationEnd(provider->GetName());
+                m_OnStationEnd(provider->Name());
             }
         }
     }
@@ -313,11 +313,11 @@ namespace Rail
         }
         catch (std::exception& e)
         {
-            RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", (*it)->GetName(), e.what());
+            RAIL_INTERNAL_ERROR("{} threw in OnDetach: {}", (*it)->Name(), e.what());
         }
 
         // events it already committed stay, including deferred ones for the next tick
-        RAIL_INTERNAL_INFO("{} has been removed", (*it)->GetName());
+        RAIL_INTERNAL_INFO("{} has been removed", (*it)->Name());
         bool providedResources = (*it)->m_ProvidesResources;
         if (providedResources)
         {
@@ -350,7 +350,7 @@ namespace Rail
     void Network::TickNetwork()
     {
         // watch for exit event
-        if (m_EventStore.GetOrCreateBatch<NetworkEvents::Exit>().Any())
+        if (!m_EventStore.GetOrCreateBatch<NetworkEvents::Exit>().Empty())
         {
             Exit();
         }
@@ -386,7 +386,7 @@ namespace Rail
                     {
                         RAIL_INTERNAL_VALIDATION(
                             "{0} (#{1}) uses {2} resources, but no resource station provides them",
-                            crntStation.GetName(),
+                            crntStation.Name(),
                             i,
                             port.EventName
                         );
@@ -443,9 +443,9 @@ namespace Rail
                                     "{0} (#{1}) and {2} (#{3}) both write {4}, so they run one after the other. Use "
                                     "RAIL_WRITE_SHARED in both, or give each its own event type, if they should run "
                                     "in parallel",
-                                    crntStation.GetName(),
+                                    crntStation.Name(),
                                     i,
-                                    otherStation.GetName(),
+                                    otherStation.Name(),
                                     j,
                                     port.EventName
                                 );
@@ -483,7 +483,7 @@ namespace Rail
                     {
                         RAIL_INTERNAL_INFO(
                             "{0} (#{1}) writes {2}, but no other station reads it",
-                            crntStation.GetName(),
+                            crntStation.Name(),
                             i,
                             port.EventName
                         );
@@ -534,10 +534,10 @@ namespace Rail
                         RAIL_INTERNAL_WARN(
                             "{0} (#{1}) reads {2}, but {3} (#{4}) writes it later, so {0} never sees those events. "
                             "Add {0} after {3}, or use RAIL_WRITE_DEFER in {3}",
-                            crntStation.GetName(),
+                            crntStation.Name(),
                             i,
                             port.EventName,
-                            otherStation.GetName(),
+                            otherStation.Name(),
                             j
                         );
                     }
@@ -546,7 +546,7 @@ namespace Rail
                 if (!written)
                 {
                     RAIL_INTERNAL_VALIDATION(
-                        "{0} (#{1}) reads {2}, but no other station writes it", crntStation.GetName(), i, port.EventName
+                        "{0} (#{1}) reads {2}, but no other station writes it", crntStation.Name(), i, port.EventName
                     );
                 }
 
@@ -555,7 +555,7 @@ namespace Rail
                 {
                     RAIL_INTERNAL_WARN(
                         "{0} (#{1}) modifies {2}, handling it stops the network from exiting",
-                        crntStation.GetName(),
+                        crntStation.Name(),
                         i,
                         port.EventName
                     );
@@ -644,14 +644,9 @@ namespace Rail
         m_Waiting = std::make_unique<std::atomic<std::size_t>[]>(m_Stations.size());
     }
 
-    void Network::SetNumberOfWorkers(std::size_t num)
+    void Network::SetThreadCount(std::size_t num)
     {
         m_ThreadPool.CreateThreads(num);
-    }
-
-    void Network::EnableDefaultCallbacks()
-    {
-        SetLogCallback(ColoredConsoleLogCallback);
     }
 
     void Network::SetProfilerHooks(StationHook onBegin, StationHook onEnd)
@@ -699,7 +694,7 @@ namespace Rail
             graph += std::format(
                 "    s{}[\"{} (#{}{})\"]\n",
                 i,
-                escape(station.GetName()),
+                escape(station.Name()),
                 i,
                 station.m_MainThreaded ? ", main thread" : ""
             );

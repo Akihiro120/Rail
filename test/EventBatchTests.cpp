@@ -56,8 +56,8 @@ TEST(EventBatch, IsEmptyByDefault)
 {
     Rail::EventBatch<Ping> batch;
 
-    EXPECT_FALSE(batch.Any());
-    EXPECT_EQ(batch.Count(), 0u);
+    EXPECT_TRUE(batch.Empty());
+    EXPECT_EQ(batch.Size(), 0u);
     EXPECT_TRUE(Values(batch).empty());
 }
 
@@ -66,7 +66,7 @@ TEST(EventBatch, StagedEventsAreInvisibleUntilCommit)
     Rail::EventBatch<Ping> batch;
     batch.Stage(Ping{.x = 1});
 
-    EXPECT_FALSE(batch.Any());
+    EXPECT_TRUE(batch.Empty());
     EXPECT_TRUE(Values(batch).empty());
 
     batch.Commit();
@@ -122,7 +122,7 @@ TEST(EventBatch, ClearDropsCurrentEvents)
     batch.Commit();
     batch.Clear();
 
-    EXPECT_FALSE(batch.Any());
+    EXPECT_TRUE(batch.Empty());
     EXPECT_TRUE(Values(batch).empty());
 }
 
@@ -159,8 +159,8 @@ TEST(EventBatch, DeferredEventsArriveUnhandled)
     batch.Commit();
     batch.Clear();
 
-    EXPECT_TRUE(batch.Any());
-    EXPECT_EQ(batch.Count(), 1u);
+    EXPECT_FALSE(batch.Empty());
+    EXPECT_EQ(batch.Size(), 1u);
 }
 
 // ---- handling ----
@@ -173,11 +173,11 @@ TEST(EventBatch, HandleIsPendingUntilCommit)
     batch.Commit();
 
     HandleWhere(batch, 1);
-    EXPECT_EQ(batch.Count(), 2u);
+    EXPECT_EQ(batch.Size(), 2u);
     EXPECT_EQ(Values(batch), (std::vector<int>{1, 2}));
 
     batch.Commit();
-    EXPECT_EQ(batch.Count(), 1u);
+    EXPECT_EQ(batch.Size(), 1u);
     EXPECT_EQ(Values(batch), (std::vector<int>{2}));
 }
 
@@ -208,16 +208,16 @@ TEST(EventBatch, CountAndAnyIgnoreHandledEvents)
     HandleWhere(batch, 2);
     batch.Commit();
 
-    EXPECT_EQ(batch.Count(), 2u);
-    EXPECT_TRUE(batch.Any());
+    EXPECT_EQ(batch.Size(), 2u);
+    EXPECT_FALSE(batch.Empty());
     EXPECT_EQ(Values(batch), (std::vector<int>{1, 3}));
 
     HandleWhere(batch, 1);
     HandleWhere(batch, 3);
     batch.Commit();
 
-    EXPECT_EQ(batch.Count(), 0u);
-    EXPECT_FALSE(batch.Any());
+    EXPECT_EQ(batch.Size(), 0u);
+    EXPECT_TRUE(batch.Empty());
 }
 
 // ---- views ----
@@ -244,8 +244,8 @@ TEST(EventBatch, ConstBatchCanBeQueried)
     batch.Commit();
 
     const Rail::EventBatch<Ping>& view = batch;
-    EXPECT_TRUE(view.Any());
-    EXPECT_EQ(view.Count(), 1u);
+    EXPECT_FALSE(view.Empty());
+    EXPECT_EQ(view.Size(), 1u);
     EXPECT_EQ(Values(view), (std::vector<int>{1}));
 }
 
@@ -262,12 +262,12 @@ TEST(EventBatch, IndexSkipsHandledEvents)
     HandleWhere(batch, 2);
     batch.Commit();
 
-    // indexes count only unhandled events, the same as Count()
+    // indexes count only unhandled events, the same as Size()
     EXPECT_EQ(batch[0].x, 1);
     EXPECT_EQ(batch[1].x, 3);
 
     const Rail::EventBatch<Ping>& view = batch;
-    EXPECT_EQ(view[batch.Count() - 1].x, 3);
+    EXPECT_EQ(view[batch.Size() - 1].x, 3);
 }
 
 TEST(EventBatch, IndexRefersToStoredEvents)
@@ -289,11 +289,11 @@ TEST(EventBatch, SupportsMoveOnlyEvents)
     batch.StageNext(MoveOnlyEvent{.value = std::make_unique<int>(8)});
     batch.Commit();
 
-    ASSERT_EQ(batch.Count(), 1u);
+    ASSERT_EQ(batch.Size(), 1u);
     EXPECT_EQ(*(*batch.Unhandled().begin()).Event.value, 7);
 
     batch.Clear();
-    ASSERT_EQ(batch.Count(), 1u);
+    ASSERT_EQ(batch.Size(), 1u);
     EXPECT_EQ(*(*batch.Unhandled().begin()).Event.value, 8);
 }
 
@@ -310,7 +310,7 @@ TEST(EventBatch, EventsAreNeverCopied)
     batch.Commit();
     batch.Clear();
 
-    EXPECT_EQ(batch.Count(), 16u);
+    EXPECT_EQ(batch.Size(), 16u);
     EXPECT_EQ(CountingEvent::s_Copies, 0);
     EXPECT_GT(CountingEvent::s_Moves, 0);
 }
@@ -333,8 +333,8 @@ TEST(EventStore, EachTypeGetsItsOwnBatch)
     pings.Commit();
 
     EXPECT_NE(static_cast<void*>(&pings), static_cast<void*>(&pongs));
-    EXPECT_EQ(pings.Count(), 1u);
-    EXPECT_EQ(pongs.Count(), 0u);
+    EXPECT_EQ(pings.Size(), 1u);
+    EXPECT_EQ(pongs.Size(), 0u);
 }
 
 TEST(EventStore, BatchesKeepTheirAddressAsMoreAreCreated)
@@ -381,7 +381,7 @@ TEST(EventStore, ClearEndsTheTickForEveryBatch)
     store.Clear();
 
     EXPECT_EQ(Values(pings), (std::vector<int>{2}));
-    EXPECT_EQ(pongs.Count(), 0u);
+    EXPECT_EQ(pongs.Size(), 0u);
 }
 
 #if GTEST_HAS_DEATH_TEST && !defined(NDEBUG)
@@ -391,7 +391,7 @@ TEST(EventBatchDeathTest, IndexOutOfRangeExits)
     EXPECT_EXIT(
         {
             // route log messages to stderr so the death test can match them
-            Rail::Internal::SetLogCallback(
+            Rail::Detail::SetLogCallback(
                 [](Rail::LogType, const char* msg)
                 {
                     std::fprintf(stderr, "%s\n", msg);
