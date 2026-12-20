@@ -80,7 +80,7 @@ int main()
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.1.0)
+FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(Rail)
 target_link_libraries(MyGame PRIVATE Rail::Rail)
 ```
@@ -646,7 +646,7 @@ Use it from another project:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.1.0)
+FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(Rail)
 target_link_libraries(MyApp PRIVATE Rail::Rail)
 ```
