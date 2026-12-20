@@ -386,6 +386,33 @@ same time, and their events still end up in the order the Stations were added, s
 of threads. It suits types many Stations produce, such as draw lists, sounds or debug lines. A Station that also reads
 or modifies the type it share-writes still waits for the others.
 
+## Resources
+
+Long-lived things such as shaders, textures and sounds belong to a **resource station**, which owns every resource of
+one type and decides how they're stored and loaded. Other Stations look them up and ask for new ones:
+
+```cpp
+class Textures : public Rail::ResourceStation<Texture, LoadTexture>
+{
+public:
+    const Texture* Find(Rail::Id id) const override;   // your storage, your lookup
+
+private:
+    void OnRequest(LoadTexture&& load) override;       // one per request type
+    void OnUpdate() override;                          // after each tick, alone: finish loads, free things
+};
+
+// in any Station
+RAIL_RESOURCES(m_Textures, Texture);
+m_Textures.Request(LoadTexture{"rock.png"});
+const Texture* rock = m_Textures.Find(Rail::Id("rock.png"));
+```
+
+During a tick resources never change, so any Station can `Find` from any thread with no locks, and resources never
+make one Station wait for another. Requests are delivered after the tick, in the order the requesting Stations were
+added, and the changes are visible from the next tick. One resource station per type; a resource station can use
+other resources too, such as materials that need textures.
+
 ## Threads
 
 Stations that must run on the thread calling `Tick` (windowing, graphics) opt out of the pool:

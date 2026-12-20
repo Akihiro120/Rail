@@ -4,7 +4,7 @@
 // either a bug in Rail or a rule the README gets wrong.
 //
 // Each network mixes everything a station can do: reading, modifying, handling, writing, share-writing and deferring
-// events, parallel loops over events and over RAIL_DATA, main-threaded stations, stations that throw and get deactivated, stations
+// events, looking up and requesting resources, parallel loops over events and over RAIL_DATA, main-threaded stations, stations that throw and get deactivated, stations
 // toggled between ticks and stations added or removed while the network is running.
 //
 // Environment variables, for longer runs than the default:
@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -66,6 +67,25 @@ namespace
         return ordered ? Mix(value ^ Mix(position + 1)) : Mix(value);
     }
 
+    // every network has one resource station holding numbers under a few keys. stations that use it add what they find
+    // to their sum, and request a new number under one key each tick
+    constexpr std::uint64_t ResourceKeys = 4;
+
+    std::uint64_t ResourceKey(std::uint64_t sum)
+    {
+        return sum % ResourceKeys;
+    }
+
+    std::uint64_t ResourceValue(std::uint64_t sum, std::uint64_t tick, std::uint64_t id)
+    {
+        return Mix(sum ^ (tick << 8) ^ (id << 32) ^ 0x5EEDULL);
+    }
+
+    std::uint64_t FoundValue(std::uint64_t key, std::uint64_t value)
+    {
+        return Mix(value ^ Mix(key + 1));
+    }
+
     std::uint64_t DataStart(std::uint64_t id, int index)
     {
         return Mix(id * 1'000 + static_cast<std::uint64_t>(index));
@@ -97,6 +117,7 @@ namespace
         int Emits = 0;              // per written type, per tick
         int AttachEmits = 0;        // per written type, in OnAttach
         int DataSize = 0;           // elements in its RAIL_DATA, updated with Parallel every tick
+        bool UsesResources = false; // looks up every key, then requests one, every tick
         Fail FailMode = Fail::Never;
         int FailPeriod = 0;
         std::uint64_t Id = 0;
@@ -114,8 +135,9 @@ namespace
             {
                 text += std::format(" E{}={}", t, names[static_cast<int>(Modes[t])]);
             }
-            text += std::format(" main={} parallel={} emits={} attach={} data={} fail={}/{}", MainThreaded,
-                                ParallelLoops, Emits, AttachEmits, DataSize, static_cast<int>(FailMode), FailPeriod);
+            text += std::format(" main={} parallel={} emits={} attach={} data={} resources={} fail={}/{}", MainThreaded,
+                                ParallelLoops, Emits, AttachEmits, DataSize, UsesResources, static_cast<int>(FailMode),
+                                FailPeriod);
             return text;
         }
     };
@@ -199,6 +221,7 @@ namespace
         plan.Emits = static_cast<int>(rng() % 9);
         plan.AttachEmits = chance(30) ? static_cast<int>(rng() % 4) : 0;
         plan.DataSize = chance(30) ? static_cast<int>(rng() % 300) : 0;
+        plan.UsesResources = chance(30);
         if (chance(12))
         {
             plan.FailMode = chance(50) ? Fail::AtStart : Fail::AtEnd;
@@ -298,6 +321,13 @@ namespace
                 }
             }
 
+            // resource requests are applied after the tick, in the order the stations were added
+            for (auto [key, value] : m_Requests)
+            {
+                m_Resources[key] = value;
+            }
+            m_Requests.clear();
+
             // events last one tick; deferred events arrive for the next
             for (std::size_t t = 0; t < Types; t++)
             {
@@ -375,6 +405,17 @@ namespace
                 }
             }
 
+            if (plan.UsesResources)
+            {
+                for (std::uint64_t key = 0; key < ResourceKeys; key++)
+                {
+                    if (auto it = m_Resources.find(key); it != m_Resources.end())
+                    {
+                        sum += FoundValue(key, it->second);
+                    }
+                }
+            }
+
             for (std::uint64_t& value : station.Data)
             {
                 value = Mix(value + sum);
@@ -391,6 +432,10 @@ namespace
             for (auto [t, i] : handles)
             {
                 m_Current[t][i].Handled = true;
+            }
+            if (plan.UsesResources)
+            {
+                m_Requests.emplace_back(ResourceKey(sum), ResourceValue(sum, tick, plan.Id));
             }
             for (std::size_t t = 0; t < Types; t++)
             {
@@ -411,6 +456,8 @@ namespace
         std::array<std::vector<Slot>, Types> m_Current;
         std::array<std::vector<Slot>, Types> m_Next;
         std::vector<Entry> m_Stations;
+        std::unordered_map<std::uint64_t, std::uint64_t> m_Resources;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> m_Requests;
     };
 
     std::vector<Outcome> RunModel(const Script& script)
@@ -463,6 +510,43 @@ namespace
 
     using AllPorts = decltype(MakePorts(std::make_index_sequence<Types>{}));
 
+    struct FuzzResource
+    {
+        std::uint64_t Value = 0;
+    };
+
+    struct StoreResource
+    {
+        std::uint64_t Key = 0;
+        std::uint64_t Value = 0;
+    };
+
+    Rail::Id ResourceId(std::uint64_t key)
+    {
+        Rail::Id id;
+        id.Value = key + 1;
+        return id;
+    }
+
+    // the resource station every network has
+    class FuzzResources : public Rail::ResourceStation<FuzzResource, StoreResource>
+    {
+    public:
+        const FuzzResource* Find(Rail::Id id) const override
+        {
+            auto it = m_Values.find(id);
+            return it == m_Values.end() ? nullptr : &it->second;
+        }
+
+    private:
+        void OnRequest(StoreResource&& store) override
+        {
+            m_Values[ResourceId(store.Key)] = FuzzResource{store.Value};
+        }
+
+        std::unordered_map<Rail::Id, FuzzResource> m_Values;
+    };
+
     class FuzzStation : public Rail::Station
     {
     public:
@@ -471,6 +555,10 @@ namespace
         {
             registry->push_back(this);
             CreatePorts(std::make_index_sequence<Types>{});
+            if (plan.UsesResources)
+            {
+                m_Resources.emplace(this);
+            }
 
             m_Data.Reserve(plan.DataSize);
             for (int i = 0; i < plan.DataSize; i++)
@@ -494,10 +582,27 @@ namespace
 
             std::uint64_t sum = Consume(tick, std::make_index_sequence<Types>{});
 
+            if (m_Resources)
+            {
+                for (std::uint64_t key = 0; key < ResourceKeys; key++)
+                {
+                    if (const FuzzResource* found = m_Resources->Find(ResourceId(key)))
+                    {
+                        sum += FoundValue(key, found->Value);
+                    }
+                }
+            }
+
             m_Data.Parallel(tick, 8, [sum](std::uint64_t& value) { value = Mix(value + sum); });
             m_Out->Sum = Mix(m_Out->Sum ^ sum);
 
             EmitAll(tick.Tick, sum, std::make_index_sequence<Types>{});
+            if (m_Resources)
+            {
+                m_Resources->Request(
+                    StoreResource{.Key = ResourceKey(sum), .Value = ResourceValue(sum, tick.Tick, m_Plan.Id)}
+                );
+            }
 
             if (failing && m_Plan.FailMode == Fail::AtEnd)
             {
@@ -657,6 +762,7 @@ namespace
         StationPlan m_Plan;
         Outcome* m_Out;
         AllPorts m_Ports;
+        std::optional<Rail::Resources<FuzzResource>> m_Resources;
         RAIL_DATA(m_Data, std::uint64_t);
     };
 
@@ -690,6 +796,7 @@ namespace
         {
             Rail::Network network;
             network.SetNumberOfWorkers(threads);
+            network.AddStation<FuzzResources>();
             for (const StationPlan& plan : script.Initial)
             {
                 AddToNetwork(network, plan, outcomes, registry);

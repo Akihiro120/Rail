@@ -1,6 +1,7 @@
 #pragma once
 #include "Rail/Details/TypeName.h"
 #include "Rail/Event/EventStore.h"
+#include "Rail/Resource/ResourceStation.h"
 #include "Rail/Station/Station.h"
 #include "Rail/Threading/Job.h"
 #include "Rail/Threading/ThreadPool.h"
@@ -78,6 +79,20 @@ namespace Rail
             requires std::constructible_from<T, Args...>
         T* AddStation(Args&&... args)
         {
+            // only one resource station per resource type, so Resources<T> knows where to look
+            if constexpr (std::derived_from<T, ResourceStationBase>)
+            {
+                if (m_ResourceStations.contains(typeid(typename T::Resource)))
+                {
+                    RAIL_INTERNAL_VALIDATION(
+                        "{} was not added: another resource station already provides {}",
+                        Detail::TypeName<T>(),
+                        Detail::TypeName<typename T::Resource>()
+                    );
+                    return nullptr;
+                }
+            }
+
             // ensure the station made is a newly added one
             std::unique_ptr<Station> station;
             try
@@ -102,6 +117,9 @@ namespace Rail
                     }
 
                     station->CreateAccessMap();
+
+                    // so OnAttach can already look up resources and send requests
+                    BindResources(*station);
                     station->OnAttach();
                     station->CommitChanges();
                 }
@@ -120,6 +138,13 @@ namespace Rail
                 T* added = static_cast<T*>(station.get());
                 m_Stations.push_back(std::move(station));
                 RAIL_INTERNAL_INFO("{} added", Detail::TypeName<T>());
+
+                if constexpr (std::derived_from<T, ResourceStationBase>)
+                {
+                    added->m_ProvidesResources = true;
+                    m_ResourceStations[typeid(typename T::Resource)] = added;
+                    BindResources();
+                }
 
                 m_StagesDirty = true;
                 return added;
@@ -249,6 +274,13 @@ namespace Rail
         };
 
         void RunListeners();
+
+        // points every Resources<T> port at the resource station that provides T, or at nothing
+        void BindResources(Station& station);
+        void BindResources();
+
+        // after each tick: delivers the requests, then runs each resource station's OnUpdate
+        void UpdateResources();
 
         static void RunStation(void* ctx, std::size_t index)
         {
@@ -406,6 +438,9 @@ namespace Rail
 
         StationHook m_OnStationBegin;
         StationHook m_OnStationEnd;
+
+        // the resource station for each resource type
+        std::unordered_map<std::type_index, ResourceStationBase*> m_ResourceStations;
 
         std::vector<std::unique_ptr<ListenersBase>> m_Listeners;
         std::unordered_map<std::type_index, ListenersBase*> m_ListenerTypes;

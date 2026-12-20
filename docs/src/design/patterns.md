@@ -12,6 +12,13 @@ the renderer. It's kept in that Station's members or `RAIL_DATA`, and only that 
 There's no global registry that every Station reaches into. Rail can't see accesses that don't go through ports, so
 two Stations using one shared object could run on different threads at the same time.
 
+## Resources have their own category
+
+Long-lived things such as shaders, textures and item definitions are better as [resources](../guides/resources.md)
+than as views: a resource station owns them, any Station looks them up during a tick, and requests are applied between
+ticks, so they never add dependencies between Stations. The view pattern below is for data that changes every tick,
+such as a physics world.
+
 ## Read through views
 
 When others need to read a Station's data, the owner emits a **view**: an event holding a `const` pointer to it.

@@ -35,9 +35,13 @@ namespace Rail
         template <Concept::IsEvent T>
         friend class WriteShared;
 
+        template <typename T>
+        friend class Resources;
+
         friend class Task;
         friend class Network;
         friend class PortBase;
+        friend class ResourcePortBase;
 
     public:
         Station() = default;
@@ -75,6 +79,7 @@ namespace Rail
         std::vector<IEventBatch*> m_CommitList;
         AccessMap m_AccessMap;
         bool m_MainThreaded = false;
+        bool m_ProvidesResources = false;
 
         // its add order + 1 while ticking, and 0 in OnAttach, which commits before the tick like every other event;
         // shared writes use it to keep their events in add order

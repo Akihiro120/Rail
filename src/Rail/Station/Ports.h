@@ -44,6 +44,12 @@
         this                                                                                                           \
     }
 
+#define RAIL_RESOURCES(name, ...)                                                                                      \
+    Rail::Resources<__VA_ARGS__> name                                                                                  \
+    {                                                                                                                  \
+        this                                                                                                           \
+    }
+
 #define RAIL_MODIFY(name, ...)                                                                                         \
     Rail::Modify<__VA_ARGS__> name                                                                                     \
     {                                                                                                                  \

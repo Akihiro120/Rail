@@ -1,5 +1,6 @@
 #include "Network.h"
 #include "NetworkEvents.h"
+#include "Rail/Station/Ports/Resources.h"
 #include "Rail/Station/Station.h"
 #include <algorithm>
 #include <format>
@@ -153,7 +154,132 @@ namespace Rail
         m_Tick.Tick += 1;
         m_Ticking = false;
 
+        UpdateResources();
         RunListeners();
+    }
+
+    void Network::BindResources(Station& station)
+    {
+        for (PortBase* port : station.m_Ports)
+        {
+            if (port->Access != PortAccess::Resource)
+            {
+                continue;
+            }
+
+            auto it = m_ResourceStations.find(port->EventType);
+            static_cast<ResourcePortBase*>(port)->m_Provider = it == m_ResourceStations.end() ? nullptr : it->second;
+        }
+    }
+
+    void Network::BindResources()
+    {
+        for (auto& station : m_Stations)
+        {
+            BindResources(*station);
+        }
+    }
+
+    void Network::UpdateResources()
+    {
+        // take every committed request, grouped by the resource station it's for, in the order the requesting Stations
+        // were added. taking them first means requests made during the updates below wait for the next tick
+        std::vector<std::unique_ptr<ResourcePortBase::RequestBase>> taken;
+        std::unordered_map<ResourceStationBase*, std::vector<ResourcePortBase::RequestBase*>> inbox;
+        for (auto& station : m_Stations)
+        {
+            for (PortBase* port : station->m_Ports)
+            {
+                if (port->Access != PortAccess::Resource)
+                {
+                    continue;
+                }
+
+                auto* resources = static_cast<ResourcePortBase*>(port);
+                for (auto& request : resources->m_Pending)
+                {
+                    if (resources->m_Provider == nullptr)
+                    {
+                        RAIL_INTERNAL_WARN(
+                            "{} requested {}, but no resource station provides {}; the request was dropped",
+                            station->GetName(),
+                            request->Name(),
+                            port->EventName
+                        );
+                        continue;
+                    }
+
+                    inbox[resources->m_Provider].push_back(request.get());
+                    taken.push_back(std::move(request));
+                }
+                resources->m_Pending.clear();
+            }
+        }
+
+        // each resource station in add order: its requests, then its update, alone
+        for (auto& station : m_Stations)
+        {
+            if (!station->m_ProvidesResources)
+            {
+                continue;
+            }
+
+            auto* provider = static_cast<ResourceStationBase*>(station.get());
+            std::vector<ResourcePortBase::RequestBase*>& requests = inbox[provider];
+            if (!provider->IsActive())
+            {
+                if (!requests.empty())
+                {
+                    RAIL_INTERNAL_WARN(
+                        "{} is inactive, so {} requests to it were dropped", provider->GetName(), requests.size()
+                    );
+                }
+                continue;
+            }
+
+            if (m_OnStationBegin)
+            {
+                m_OnStationBegin(provider->GetName());
+            }
+
+            try
+            {
+                for (ResourcePortBase::RequestBase* request : requests)
+                {
+                    if (!provider->Accepts(request->Type()))
+                    {
+                        RAIL_INTERNAL_VALIDATION(
+                            "{} doesn't take requests of type {}; the request was dropped",
+                            provider->GetName(),
+                            request->Name()
+                        );
+                        continue;
+                    }
+
+                    provider->Deliver(request->Type(), request->Data());
+                }
+
+                provider->OnUpdate();
+                provider->CommitChanges();
+            }
+            catch (const std::exception& e)
+            {
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated: {}", provider->GetName(), e.what());
+                provider->RollbackChanges();
+                provider->Deactivate();
+            }
+            catch (...)
+            {
+                RAIL_INTERNAL_ERROR("{} threw and was deactivated", provider->GetName());
+                provider->RollbackChanges();
+                provider->Deactivate();
+            }
+
+            if (m_OnStationEnd)
+            {
+                m_OnStationEnd(provider->GetName());
+            }
+        }
     }
 
     void Network::RunListeners()
@@ -192,8 +318,20 @@ namespace Rail
 
         // events it already committed stay, including deferred ones for the next tick
         RAIL_INTERNAL_INFO("{} has been removed", (*it)->GetName());
+        bool providedResources = (*it)->m_ProvidesResources;
+        if (providedResources)
+        {
+            std::erase_if(m_ResourceStations, [station](const auto& entry) { return entry.second == station; });
+        }
+
         m_Stations.erase(it);
         m_StagesDirty = true;
+
+        // its users now find nothing
+        if (providedResources)
+        {
+            BindResources();
+        }
     }
 
     bool Network::TakeMainReady(std::size_t& id)
@@ -240,6 +378,21 @@ namespace Rail
             for (int p = 0; p < crntStation.m_Ports.size(); p++)
             {
                 const PortBase& port = *crntStation.m_Ports[p];
+
+                // resources don't order Stations; the only thing to check is that something provides them
+                if (port.Access == PortAccess::Resource)
+                {
+                    if (!m_ResourceStations.contains(port.EventType))
+                    {
+                        RAIL_INTERNAL_VALIDATION(
+                            "{0} (#{1}) uses {2} resources, but no resource station provides them",
+                            crntStation.GetName(),
+                            i,
+                            port.EventName
+                        );
+                    }
+                    continue;
+                }
                 bool isWriter = port.Access == PortAccess::Write || port.Access == PortAccess::WriteDefer ||
                                 port.Access == PortAccess::WriteShared;
 
@@ -561,6 +714,11 @@ namespace Rail
                 std::vector<std::type_index> listed;
                 for (const PortBase* port : m_Stations[i]->m_Ports)
                 {
+                    if (port->Access == PortAccess::Resource)
+                    {
+                        continue;
+                    }
+
                     AccessMap single{{port->EventType, m_Stations[i]->m_AccessMap.at(port->EventType)}};
                     if (!Conflicts(single, m_Stations[j]->m_AccessMap) || std::ranges::contains(listed, port->EventType))
                     {

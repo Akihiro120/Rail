@@ -19,6 +19,7 @@
 
 - [Parallel loops](guides/parallel-loops.md)
 - [Many Stations writing one type](guides/shared-writes.md)
+- [Resources](guides/resources.md)
 - [Changing the network](guides/changing-the-network.md)
 - [Lifecycle and errors](guides/lifecycle.md)
 - [Logging, profiling and debugging](guides/debugging.md)

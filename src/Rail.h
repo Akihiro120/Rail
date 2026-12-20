@@ -13,6 +13,7 @@
 #include "Rail/Station/Ports/Data.h"          // IWYU pragma: export
 #include "Rail/Station/Ports/Modify.h"        // IWYU pragma: export
 #include "Rail/Station/Ports/Read.h"          // IWYU pragma: export
+#include "Rail/Station/Ports/Resources.h"     // IWYU pragma: export
 #include "Rail/Station/Ports/Write.h"         // IWYU pragma: export
 #include "Rail/Station/Ports/WriteDeferred.h" // IWYU pragma: export
 #include "Rail/Station/Ports/WriteShared.h"   // IWYU pragma: export
@@ -20,3 +21,6 @@
 
 #include "Rail/Network/Network.h"       // IWYU pragma: export
 #include "Rail/Network/NetworkEvents.h" // IWYU pragma: export
+
+#include "Rail/Resource/Id.h"              // IWYU pragma: export
+#include "Rail/Resource/ResourceStation.h" // IWYU pragma: export

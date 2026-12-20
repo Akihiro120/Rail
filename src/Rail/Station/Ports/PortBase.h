@@ -12,6 +12,9 @@ namespace Rail
         Modify,
         Write,
         WriteDefer,
+
+        // resource access: no conflicts and no scheduling, see Resources<T>
+        Resource,
     };
 
     using AccessMap = std::unordered_map<std::type_index, PortAccess>;

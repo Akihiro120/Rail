@@ -33,6 +33,20 @@ Only one `Network` can exist at a time.
 | `std::string_view GetName() const` | the Station's type name |
 | `RAIL_MAIN_THREADED()` | inside the class: always run on the thread that calls `Tick` |
 
+## Resources
+
+| Name | Does |
+| --- | --- |
+| `Rail::Id("name")` | a resource's id: a compile-time hash of its name, usable as an `unordered_map` key |
+| `Rail::ResourceStation<T, Requests...>` | base of a Station that owns every `T` and takes the listed request types |
+| `const T* Find(Rail::Id) const override` | in a resource station: look one up; called from any thread during a tick |
+| `void OnRequest(R&& request) override` | in a resource station: one per request type, after the tick |
+| `void OnUpdate() override` | in a resource station: after each tick's requests, while nothing else runs |
+| `RAIL_RESOURCES(name, T)` | in any Station: `Rail::Resources<T> name{this}` |
+| `Find(id)`, `Contains(id)` | look a resource up; `nullptr` or `false` if it doesn't exist |
+| `Request(request)` | queue a request, delivered after this tick |
+| `Available()` | whether a resource station provides `T` |
+
 ## `Rail::TickContext`
 
 | Member | |

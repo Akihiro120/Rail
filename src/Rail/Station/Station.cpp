@@ -66,6 +66,12 @@ namespace Rail
     {
         for (const PortBase* port : m_Ports)
         {
+            // resources are read during the tick and changed between ticks, so they never order Stations
+            if (port->Access == PortAccess::Resource)
+            {
+                continue;
+            }
+
             auto [it, inserted] = m_AccessMap.try_emplace(port->EventType, port->Access);
             if (!inserted)
             {
