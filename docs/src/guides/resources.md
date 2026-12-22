@@ -37,6 +37,38 @@ network.AddStation<Palette>();
 
 Every other Station can now look colours up. Everything beyond this is opt in.
 
+## What a resource station can override
+
+Every hook is optional. A resource station **can't** override `OnTick`: it doesn't tick.
+
+| Hook | When it runs |
+| --- | --- |
+| constructor | when you call `AddStation`; the place to add request handlers |
+| `OnAttach()` | once, right after it's added: create what others need straight away |
+| your request handlers | after a tick, once per request, if added with `Requests.Handle` |
+| `OnAfterTick()` | after every tick, once its requests are handled, while nothing else runs |
+| `const T* Find(Rail::Id<T>) const` | whenever another Station looks a resource up, from any thread, during a tick; by default it looks in `Storage` |
+| `OnDetach()` | once, when it's removed or the network is destroyed: free what it owns |
+
+It may change its resources only in `OnAttach`, its request handlers, `OnAfterTick` and `OnDetach`. `Find` must only
+read.
+
+## What Rail gives a resource station
+
+| Built-in | What it is |
+| --- | --- |
+| `Self` | its name and whether it's active, as in every Station |
+| `Storage` | the built-in storage: `Set`, `Remove`, `Get`, `Find`, `Contains`, `Size`, `Empty`, `All` |
+| `Requests` | opting in to requests: `Handle(handler)`, `Handle<R>(handler)`, `Handles<R>()` |
+| `RAIL_WRITE` ports | events it emits between ticks, seen by every Station at the start of the next tick |
+| `RAIL_RESOURCES` | other resource stations' resources, such as a device for a shader station |
+
+Use `RAIL_WRITE` rather than `RAIL_WRITE_DEFER` for its events (deferring would delay them a further tick), and don't
+give it read ports: its code runs after the tick's events are cleared, so what it needs to be told comes in as a
+request. Don't name your own members `Self`, `Storage` or `Requests`.
+
+[Stations and resource stations](../concepts/stations-and-resources.md) puts both kinds side by side.
+
 ## Using resources
 
 A Station declares access to a resource type, then looks resources up:

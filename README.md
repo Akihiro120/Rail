@@ -81,7 +81,7 @@ int main()
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.4.0)
+FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.4.1)
 FetchContent_MakeAvailable(Rail)
 target_link_libraries(MyGame PRIVATE Rail::Rail)
 ```
@@ -417,6 +417,15 @@ make one Station wait for another. Requests are delivered after the tick, in the
 added, and the changes are visible from the next tick. One resource station per type; a resource station can use
 other resources too, such as materials that need textures.
 
+| | Station | Resource station |
+| --- | --- | --- |
+| Override | `OnAttach`, `OnTick`, `OnDetach` | `OnAttach`, request handlers, `OnAfterTick`, `Find`, `OnDetach` (not `OnTick`) |
+| Rail's built-ins | `Self` | `Self`, `Storage`, `Requests` |
+| Gives others | events, for one tick | resources, until removed |
+
+The docs' [Stations and resource stations](https://akihiro120.github.io/Rail/concepts/stations-and-resources.html) page
+covers both in full.
+
 ## Threads
 
 Stations that must run on the thread calling `Tick` (windowing, graphics) opt out of the pool:
@@ -654,7 +663,7 @@ Use it from another project:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.4.0)
+FetchContent_Declare(Rail GIT_REPOSITORY https://github.com/Akihiro120/Rail.git GIT_TAG v0.4.1)
 FetchContent_MakeAvailable(Rail)
 target_link_libraries(MyApp PRIVATE Rail::Rail)
 ```

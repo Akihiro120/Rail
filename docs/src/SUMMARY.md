@@ -12,6 +12,7 @@
 
 - [Events](concepts/events.md)
 - [Stations](concepts/stations.md)
+- [Stations and resource stations](concepts/stations-and-resources.md)
 - [Ports](concepts/ports.md)
 - [How a tick runs](concepts/ticks.md)
 

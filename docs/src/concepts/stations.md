@@ -3,6 +3,9 @@
 A Station is one system of your program: input, physics, enemies, audio, a render pass. It derives from
 `Rail::Station`, declares ports, and overrides the hooks it needs.
 
+Long-lived things that other Stations look up, such as the window, the GPU device or shaders, belong in a **resource
+station** instead. [Stations and resource stations](stations-and-resources.md) compares the two.
+
 ```cpp
 class Enemies : public Rail::Station
 {
@@ -45,16 +48,35 @@ Enemies* enemies = network.AddStation<Enemies>(50); // arguments go to the const
 `AddStation` returns the Station, or `nullptr` if its constructor or `OnAttach` threw. You can add Stations before the
 first tick or between ticks.
 
-## Hooks
+## What you can override
 
-| Hook | When |
+Every hook is optional; override the ones you need.
+
+| Hook | When it runs |
 | --- | --- |
-| constructor | when added; ports can be declared but not used yet |
+| constructor | when you call `AddStation`, with its arguments; ports exist but can't be used yet |
 | `OnAttach()` | once, right after it's added; it can already emit events, which arrive in the next tick |
 | `OnTick(Rail::TickContext tick)` | every tick while the Station is active |
-| `OnDetach()` | once, when the Station is removed or the network is destroyed |
+| `OnDetach()` | once, when the Station is removed or the network is destroyed, in reverse add order |
 
 `tick.Number` is the tick number, starting at 0, and `tick.DeltaTime` is the time passed to `Network::Tick`.
+
+Free what a Station owns in `OnDetach`, not in its destructor: `OnDetach` is guaranteed to run in reverse add order, so
+a Station always detaches before the Stations it depends on.
+
+## What Rail gives you
+
+| Built-in | What it is |
+| --- | --- |
+| `Self.Name()` | the Station's type name, such as `"Game::Enemies"` |
+| `Self.IsActive()`, `Self.Activate()`, `Self.Deactivate()`, `Self.Toggle()` | whether it ticks |
+| `RAIL_READ`, `RAIL_MODIFY`, `RAIL_WRITE`, `RAIL_WRITE_DEFER`, `RAIL_WRITE_SHARED` | [ports](ports.md) for events |
+| `RAIL_DATA` | its own storage that lasts between ticks, with [parallel loops](../guides/parallel-loops.md) |
+| `RAIL_RESOURCES` | access to a [resource station's](../guides/resources.md) resources |
+| `RAIL_MAIN_THREADED()` | run it on the thread that calls `Tick` |
+
+Everything Rail adds to a Station is under `Self`, a port or a macro, so nothing inherited looks like your own code.
+Don't name your own members `Self`.
 
 ## Active or not
 

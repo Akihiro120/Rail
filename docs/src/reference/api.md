@@ -22,35 +22,61 @@ Only one `Network` can exist at a time.
 
 ## `Rail::Station`
 
-| Member | Does |
+A Station does work every tick. [Stations and resource stations](../concepts/stations-and-resources.md) compares it with
+a resource station.
+
+**Override** (all optional):
+
+| Hook | Runs |
 | --- | --- |
-| `virtual void OnAttach()` | once, after the Station is added |
-| `virtual void OnTick(TickContext tick)` | every tick while active |
-| `virtual void OnDetach()` | once, when removed or when the network is destroyed |
-| `Self` | Rail's built-in state for the Station, `station->Self` from outside |
-| `Self.Activate()`, `Self.Deactivate()`, `Self.Toggle()` | switch ticking on and off |
-| `Self.IsActive()` | whether it ticks |
+| `void OnAttach() override` | once, right after the Station is added |
+| `void OnTick(Rail::TickContext tick) override` | every tick while it's active |
+| `void OnDetach() override` | once, when it's removed or the network is destroyed, in reverse add order |
+
+**Call:**
+
+| Built-in | Does |
+| --- | --- |
 | `Self.Name()` | the Station's type name |
+| `Self.IsActive()` | whether it ticks |
+| `Self.Activate()`, `Self.Deactivate()`, `Self.Toggle()` | switch ticking on and off; `station->Self` from outside |
 | `RAIL_MAIN_THREADED()` | inside the class: always run on the thread that calls `Tick` |
 
-## Resources
+## `Rail::ResourceStation<T>`
+
+A Station that owns every resource of type `T`, one per type. It doesn't tick: it changes its resources between ticks.
+
+**Override** (all optional; `OnTick` can't be overridden):
+
+| Hook | Runs |
+| --- | --- |
+| `void OnAttach() override` | once, right after it's added |
+| request handlers you add with `Requests.Handle` | after a tick, once per request |
+| `void OnAfterTick() override` | after every tick, once its requests are handled, while nothing else runs |
+| `const T* Find(Rail::Id<T> id) const override` | when another Station looks a resource up, from any thread; by default it looks in `Storage` |
+| `void OnDetach() override` | once, when it's removed or the network is destroyed |
+
+**Call:**
+
+| Built-in | Does |
+| --- | --- |
+| `Self` | as in every Station |
+| `Storage.Set(id, resource)`, `Storage.Remove(id)`, `Storage.Get(id)` | change the built-in storage, only between ticks |
+| `Storage.Find(id)`, `Storage.Contains(id)`, `Storage.Size()`, `Storage.Empty()`, `Storage.All()` | read the built-in storage |
+| `Requests.Handle(handler)` | opt in to requests of the handler's parameter type |
+| `Requests.Handle<R>(handler)` | the same, with the type written out, for generic lambdas |
+| `Requests.Handles<R>()` | whether it handles requests of type `R` |
+
+## Using resources
 
 | Name | Does |
 | --- | --- |
+| `RAIL_RESOURCES(name, T)` | in any Station: `Rail::Resources<T> name{this}` |
+| `name.Find(id)`, `name.Contains(id)` | look a resource up; `nullptr` or `false` if it doesn't exist |
+| `name.Request(request)` | send the resource station a request, handled after this tick |
+| `name.IsProvided()` | whether a resource station provides `T` |
 | `Rail::Id<T>("name")` | the id of a resource of type `T`: a compile-time hash of its name, usable as an `unordered_map` key; ids of different types don't mix |
 | `id.Name()`, `std::format("{}", id)` | the name it was made from, in debug builds; release builds print the hash |
-| `Rail::ResourceStation<T>` | base of a Station that owns every `T`; one per type |
-| `Storage.Set(id, resource)`, `Storage.Remove(id)`, `Storage.Get(id)` | in a resource station: the built-in storage, changed only between ticks |
-| `Storage.Find(id)`, `Storage.Contains(id)`, `Storage.Size()`, `Storage.Empty()`, `Storage.All()` | reading the built-in storage |
-| `Requests.Handle(handler)` | in a resource station: opt in to requests of the handler's parameter type |
-| `Requests.Handle<R>(handler)` | the same, with the type written out, for generic lambdas |
-| `Requests.Handles<R>()` | whether it handles requests of type `R` |
-| `void OnAfterTick() override` | in a resource station: optional, after each tick's requests, while nothing else runs |
-| `const T* Find(Rail::Id<T>) const override` | in a resource station: optional, to keep resources in your own storage |
-| `RAIL_RESOURCES(name, T)` | in any Station: `Rail::Resources<T> name{this}` |
-| `Find(id)`, `Contains(id)` | look a resource up; `nullptr` or `false` if it doesn't exist |
-| `Request(request)` | send a request, handled after this tick |
-| `IsProvided()` | whether a resource station provides `T` |
 
 ## `Rail::TickContext`
 
